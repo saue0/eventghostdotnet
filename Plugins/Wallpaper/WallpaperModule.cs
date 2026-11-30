@@ -11,11 +11,18 @@ using Microsoft.Win32;
 using EventGhostDotNet.PluginContracts;
 using WpfButton = System.Windows.Controls.Button;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
+using WpfGrid = System.Windows.Controls.Grid;
+using WpfGridLength = System.Windows.GridLength;
+using WpfGridUnitType = System.Windows.GridUnitType;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfListBox = System.Windows.Controls.ListBox;
 using WpfMessageBox = System.Windows.MessageBox;
 using WpfOrientation = System.Windows.Controls.Orientation;
 using WpfOpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using WpfOpenFolderDialog = Microsoft.Win32.OpenFolderDialog;
+using WpfRowDefinition = System.Windows.Controls.RowDefinition;
+using WpfScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility;
+using WpfScrollViewer = System.Windows.Controls.ScrollViewer;
 using WpfSelectionMode = System.Windows.Controls.SelectionMode;
 using WpfStackPanel = System.Windows.Controls.StackPanel;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
@@ -48,6 +55,11 @@ public sealed class WallpaperModule : IPlugin
     private sealed record LocalImagesSettings(string[] Paths)
     {
         public bool IncludeSystemInfo { get; init; } = true;
+    }
+
+    private sealed record LocalSourceItem(string Path, bool IsDirectory)
+    {
+        public string DisplayName => IsDirectory ? $"[Dossier] {Path}" : Path;
     }
     private sealed record BingImage(string Url);
     private sealed record InfoRow(string Label, string Value);
@@ -196,17 +208,26 @@ public sealed class WallpaperModule : IPlugin
             WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner,
             Width = 700,
             Height = 460,
-            MinWidth = 560,
+            MinWidth = 660,
             MinHeight = 360,
             Padding = new System.Windows.Thickness(18)
         };
-        var panel = new WpfStackPanel();
-        panel.Children.Add(new WpfTextBlock
+        var grid = new WpfGrid();
+        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
+        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
+        grid.RowDefinitions.Add(new WpfRowDefinition { Height = new WpfGridLength(1, WpfGridUnitType.Star) });
+        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
+        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
+
+        var description = new WpfTextBlock
         {
-            Text = "Choisissez une ou plusieurs images. Elles seront traitées et appliquées dans l'ordre de la liste.",
+            Text = "Ajoutez une ou plusieurs images ou un dossier (ses images sont ajoutées par ordre " +
+                   "alphabétique). Les sources sont traitées et appliquées dans l'ordre de la liste ; " +
+                   "utilisez Monter et Descendre pour modifier cet ordre.",
             TextWrapping = System.Windows.TextWrapping.Wrap,
             Margin = new System.Windows.Thickness(0, 0, 0, 10)
-        });
+        };
+        grid.Children.Add(description);
 
         var includeSystemInfo = new WpfCheckBox
         {
@@ -214,17 +235,22 @@ public sealed class WallpaperModule : IPlugin
             IsChecked = settings.IncludeSystemInfo,
             Margin = new System.Windows.Thickness(0, 0, 0, 12)
         };
-        panel.Children.Add(includeSystemInfo);
+        WpfGrid.SetRow(includeSystemInfo, 1);
+        grid.Children.Add(includeSystemInfo);
 
         var fileList = new WpfListBox
         {
-            MinHeight = 240,
+            MinHeight = 160,
             SelectionMode = WpfSelectionMode.Extended,
+            DisplayMemberPath = nameof(LocalSourceItem.DisplayName),
             Margin = new System.Windows.Thickness(0, 0, 0, 10)
         };
+        WpfScrollViewer.SetVerticalScrollBarVisibility(fileList, WpfScrollBarVisibility.Auto);
+        WpfScrollViewer.SetHorizontalScrollBarVisibility(fileList, WpfScrollBarVisibility.Auto);
         foreach (var path in settings.Paths)
-            fileList.Items.Add(path);
-        panel.Children.Add(fileList);
+            fileList.Items.Add(new LocalSourceItem(path, Directory.Exists(path)));
+        WpfGrid.SetRow(fileList, 2);
+        grid.Children.Add(fileList);
 
         var fileButtons = new WpfStackPanel
         {
@@ -241,29 +267,74 @@ public sealed class WallpaperModule : IPlugin
                 Multiselect = true,
                 CheckFileExists = true
             };
-            var initialDirectory = fileList.Items.Count > 0
-                ? Path.GetDirectoryName((string)fileList.Items[0])
-                : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            var initialDirectory = GetInitialDirectory(fileList);
             if (!string.IsNullOrWhiteSpace(initialDirectory))
                 picker.InitialDirectory = initialDirectory;
             if (picker.ShowDialog(dialog) != true)
                 return;
 
             foreach (var path in picker.FileNames)
-            {
-                if (!fileList.Items.Cast<string>().Contains(path, StringComparer.OrdinalIgnoreCase))
-                    fileList.Items.Add(path);
-            }
+                AddSourceItem(fileList, path);
         };
         fileButtons.Children.Add(addFiles);
+        var addFolder = new WpfButton
+        {
+            Content = "Ajouter un dossier...",
+            Margin = new System.Windows.Thickness(0, 0, 8, 0)
+        };
+        addFolder.Click += (_, _) =>
+        {
+            var picker = new WpfOpenFolderDialog
+            {
+                Title = "Sélectionner un dossier d'images",
+                Multiselect = true
+            };
+            var initialDirectory = GetInitialDirectory(fileList);
+            if (!string.IsNullOrWhiteSpace(initialDirectory))
+                picker.InitialDirectory = initialDirectory;
+            if (picker.ShowDialog(dialog) != true)
+                return;
+
+            var ignoredFolders = new List<string>();
+            foreach (var folder in picker.FolderNames)
+            {
+                if (!ContainsSupportedImages(folder))
+                {
+                    ignoredFolders.Add(folder);
+                    continue;
+                }
+                AddSourceItem(fileList, folder, isDirectory: true);
+            }
+
+            if (ignoredFolders.Count > 0)
+            {
+                WpfMessageBox.Show(dialog,
+                    "Ces dossiers ne contiennent aucune image prise en charge (JPEG, PNG, BMP, GIF, TIFF) " +
+                    "et n'ont pas été ajoutés :\n" + string.Join("\n", ignoredFolders),
+                    "Dossiers ignorés", System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Information);
+            }
+        };
+        fileButtons.Children.Add(addFolder);
         var removeFiles = new WpfButton { Content = "Retirer la sélection" };
         removeFiles.Click += (_, _) =>
         {
-            foreach (var item in fileList.SelectedItems.Cast<string>().ToArray())
+            foreach (var item in fileList.SelectedItems.Cast<LocalSourceItem>().ToArray())
                 fileList.Items.Remove(item);
         };
         fileButtons.Children.Add(removeFiles);
-        panel.Children.Add(fileButtons);
+        var moveUp = new WpfButton
+        {
+            Content = "Monter",
+            Margin = new System.Windows.Thickness(12, 0, 8, 0)
+        };
+        moveUp.Click += (_, _) => MoveSelectedSources(fileList, -1);
+        fileButtons.Children.Add(moveUp);
+        var moveDown = new WpfButton { Content = "Descendre" };
+        moveDown.Click += (_, _) => MoveSelectedSources(fileList, 1);
+        fileButtons.Children.Add(moveDown);
+        WpfGrid.SetRow(fileButtons, 3);
+        grid.Children.Add(fileButtons);
 
         var buttons = new WpfStackPanel
         {
@@ -280,19 +351,23 @@ public sealed class WallpaperModule : IPlugin
         {
             if (fileList.Items.Count == 0)
             {
-                WpfMessageBox.Show(dialog, "Sélectionnez au moins une image.",
-                    "Images requises", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                WpfMessageBox.Show(dialog, "Sélectionnez au moins une image ou un dossier.",
+                    "Sources requises", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        WpfGrid.SetRow(buttons, 4);
+        grid.Children.Add(buttons);
+        dialog.Content = grid;
 
         if (dialog.ShowDialog() != true)
             return null;
-        var selectedPaths = fileList.Items.Cast<string>().ToArray();
+        var selectedPaths = fileList.Items
+            .Cast<LocalSourceItem>()
+            .Select(item => item.Path)
+            .ToArray();
         return new PluginActionData(
             ApplyLocalImagesActionId,
             JsonSerializer.Serialize(new LocalImagesSettings(selectedPaths)
@@ -300,6 +375,80 @@ public sealed class WallpaperModule : IPlugin
                 IncludeSystemInfo = includeSystemInfo.IsChecked == true
             }),
             string.Empty);
+    }
+
+    private static string? GetInitialDirectory(WpfListBox list)
+    {
+        foreach (var item in list.Items.Cast<LocalSourceItem>())
+        {
+            var directory = item.IsDirectory ? item.Path : Path.GetDirectoryName(item.Path);
+            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
+                return directory;
+        }
+
+        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        return Directory.Exists(pictures) ? pictures : null;
+    }
+
+    private static void AddSourceItem(WpfListBox list, string path, bool? isDirectory = null)
+    {
+        if (list.Items.Cast<LocalSourceItem>()
+            .Any(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)))
+            return;
+        list.Items.Add(new LocalSourceItem(path, isDirectory ?? Directory.Exists(path)));
+    }
+
+    private static void MoveSelectedSources(WpfListBox list, int offset)
+    {
+        var selected = list.SelectedItems.Cast<LocalSourceItem>().ToHashSet();
+        if (selected.Count == 0)
+            return;
+
+        var items = list.Items.Cast<LocalSourceItem>().ToList();
+        var changed = false;
+        if (offset < 0)
+        {
+            for (var index = 0; index < items.Count; index++)
+            {
+                if (!selected.Contains(items[index]) || index == 0 || selected.Contains(items[index - 1]))
+                    continue;
+                (items[index - 1], items[index]) = (items[index], items[index - 1]);
+                changed = true;
+            }
+        }
+        else
+        {
+            for (var index = items.Count - 1; index >= 0; index--)
+            {
+                if (!selected.Contains(items[index]) || index == items.Count - 1 ||
+                    selected.Contains(items[index + 1]))
+                    continue;
+                (items[index], items[index + 1]) = (items[index + 1], items[index]);
+                changed = true;
+            }
+        }
+
+        if (!changed)
+            return;
+
+        list.Items.Clear();
+        foreach (var item in items)
+            list.Items.Add(item);
+        foreach (var item in items.Where(selected.Contains))
+            list.SelectedItems.Add(item);
+        list.ScrollIntoView(items.First(selected.Contains));
+    }
+
+    private static bool ContainsSupportedImages(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(folder).Any(IsSupportedImageFile);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     public string DescribeAction(PluginActionData action)
@@ -310,7 +459,11 @@ public sealed class WallpaperModule : IPlugin
             {
                 var settings = ReadLocalSettings(action.Value);
                 var overlay = settings.IncludeSystemInfo ? "avec informations système" : "sans ajout d'informations";
-                return $"Images locales — {settings.Paths.Length} fichier(s), {overlay}";
+                var folderCount = settings.Paths.Count(Directory.Exists);
+                var summary = folderCount == 0
+                    ? $"{settings.Paths.Length} fichier(s)"
+                    : $"{settings.Paths.Length - folderCount} fichier(s) et {folderCount} dossier(s)";
+                return $"Images locales — {summary}, {overlay}";
             }
             catch (JsonException)
             {
@@ -401,13 +554,17 @@ public sealed class WallpaperModule : IPlugin
         var directory = Path.Combine(Path.GetTempPath(), "EventGhostDotNet", "Wallpaper");
         Directory.CreateDirectory(directory);
 
-        var generatedImages = new List<string>(settings.Paths.Length);
-        for (var index = 0; index < settings.Paths.Length; index++)
+        var sourcePaths = ResolveLocalImagePaths(settings.Paths);
+        if (sourcePaths.Count == 0)
+            throw new InvalidOperationException(
+                "Aucune image trouvée dans les sources configurées : ajoutez des images ou un dossier " +
+                "contenant des images.");
+
+        var generatedImages = new List<string>(sourcePaths.Count);
+        for (var index = 0; index < sourcePaths.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var sourcePath = Path.GetFullPath(Environment.ExpandEnvironmentVariables(settings.Paths[index]));
-            if (!File.Exists(sourcePath))
-                throw new FileNotFoundException($"Image locale introuvable : {sourcePath}", sourcePath);
+            var sourcePath = sourcePaths[index];
 
             var generatedPath = settings.IncludeSystemInfo
                 ? await CreateLocalInfoImageAsync(sourcePath, directory, index, host.Log, cancellationToken)
@@ -422,7 +579,7 @@ public sealed class WallpaperModule : IPlugin
         CleanupWallpaperFiles(directory, generatedImages);
         host.Result = true;
         host.Log($"Fond d'écran local appliqué sur {monitorCount} écran(s) actif(s); " +
-                 $"{generatedImages.Count} image(s) préparée(s) depuis la liste configurée " +
+                 $"{generatedImages.Count} image(s) préparée(s) depuis {settings.Paths.Length} source(s) " +
                  $"{(settings.IncludeSystemInfo ? "avec" : "sans")} ajout d'informations système.");
     }
 
@@ -521,6 +678,37 @@ public sealed class WallpaperModule : IPlugin
         }
     }
 
+    private static List<string> ResolveLocalImagePaths(IEnumerable<string> sources)
+    {
+        var images = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in sources)
+        {
+            var path = Path.GetFullPath(Environment.ExpandEnvironmentVariables(source));
+            if (Directory.Exists(path))
+            {
+                foreach (var file in Directory.EnumerateFiles(path)
+                             .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase))
+                {
+                    if (IsSupportedImageFile(file) && seen.Add(file))
+                        images.Add(file);
+                }
+                continue;
+            }
+
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"Image ou dossier local introuvable : {path}", path);
+            if (seen.Add(path))
+                images.Add(path);
+        }
+
+        return images;
+    }
+
+    private static bool IsSupportedImageFile(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is
+            ".jpg" or ".jpeg" or ".png" or ".bmp" or ".gif" or ".tif" or ".tiff";
+
     private static LocalImagesSettings ReadLocalSettings(string value)
     {
         using var document = JsonDocument.Parse(value);
@@ -529,7 +717,7 @@ public sealed class WallpaperModule : IPlugin
         {
             var legacyPaths = document.RootElement.Deserialize<string?[]>();
             if (legacyPaths is null || legacyPaths.Any(string.IsNullOrWhiteSpace))
-                throw new JsonException("Sélectionnez au moins une image et vérifiez les chemins.");
+                throw new JsonException("Sélectionnez au moins une image ou un dossier et vérifiez les chemins.");
             settings = new LocalImagesSettings(legacyPaths.Select(path => path!).ToArray());
         }
         else
@@ -540,7 +728,7 @@ public sealed class WallpaperModule : IPlugin
 
         if (settings.Paths is null || settings.Paths.Length == 0 ||
             settings.Paths.Any(string.IsNullOrWhiteSpace))
-            throw new JsonException("Sélectionnez au moins une image et vérifiez les chemins.");
+            throw new JsonException("Sélectionnez au moins une image ou un dossier et vérifiez les chemins.");
         return settings with
         {
             Paths = settings.Paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
