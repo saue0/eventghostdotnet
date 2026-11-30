@@ -37,16 +37,19 @@ public interface IActionContext
 }
 
 /// <summary>
-/// Services d'interface fournis aux plugins. Le contrat ne référence pas WPF :
-/// l'application fournit une implémentation WPF et un hôte de test peut fournir une implémentation inerte.
+/// Services d'interface fournis aux plugins. Le contrat ne référence aucune API de toolkit :
+/// l'application dessine les dialogues décrits par les plugins et un hôte de test peut fournir
+/// une implémentation inerte.
 /// </summary>
 public interface IPluginUserInterface
 {
-    /// <summary>Fenêtre native de l'application, ou <c>null</c> pour un hôte sans interface.</summary>
-    object? NativeOwner { get; }
-
-    /// <summary>Affiche une boîte de dialogue modale et retourne son résultat, ou <c>null</c> si elle a été annulée.</summary>
-    bool? ShowDialog(object dialog);
+    /// <summary>
+    /// Affiche une boîte de dialogue décrite par le plugin et retourne ses valeurs,
+    /// ou <c>null</c> si elle a été annulée.
+    /// </summary>
+    UiResult? ShowDialog(UiDialog dialog) =>
+        throw new NotSupportedException(
+            "Cet hôte ne prend pas en charge les boîtes de dialogue déclaratives.");
 
     void ShowMessage(string message, string title);
 

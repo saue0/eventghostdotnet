@@ -1,8 +1,6 @@
 using System.IO;
 using System.Text.Json;
 using EventGhostDotNet.PluginContracts;
-using EventGhostDotNet.Plugins.Shared;
-using System.Windows;
 
 namespace EventGhostDotNet.Plugins.FileWatcher;
 
@@ -35,21 +33,34 @@ public sealed class FileWatcherModule : IPlugin
         }
         catch (JsonException exception)
         {
-            MessageBox.Show(host.OwnerWindow(), $"La configuration est invalide.\n{exception.Message}",
-                Name, MessageBoxButton.OK, MessageBoxImage.Error);
+            host.UserInterface.ShowMessage($"La configuration est invalide.\n{exception.Message}", Name);
             return null;
         }
-        var values = StartupConfigurationDialog.Show(host.OwnerWindow(), Name,
+
+        var dialog = new UiDialog(
+            Name,
             [
-                new("Dossier à surveiller :", settings.Path),
-                new("Filtre de fichiers (ex. *.txt) :", settings.Filter),
-                new("Préfixe d'événement :", settings.EventPrefix)
+                new UiField("Path", "Dossier à surveiller :", UiFieldKind.Path, settings.Path,
+                    Picker: UiPickerKind.Folders),
+                new UiField("Filter", "Filtre de fichiers (ex. *.txt) :", UiFieldKind.Text, settings.Filter),
+                new UiField("EventPrefix", "Préfixe d'événement :", UiFieldKind.Text, settings.EventPrefix)
             ],
-            ValidateSettings);
+            "Enregistrer",
+            result => ValidateSettings(
+            [
+                result.Get("Path") ?? string.Empty,
+                result.Get("Filter") ?? string.Empty,
+                result.Get("EventPrefix") ?? string.Empty
+            ]));
+
+        var values = host.UserInterface.ShowDialog(dialog);
         return values is null
             ? null
             : new PluginStartupData(ConfigurationId, existing?.InstanceId ?? Guid.NewGuid().ToString(),
-                JsonSerializer.Serialize(new FolderSettings(values[0], values[1], values[2])), string.Empty);
+                JsonSerializer.Serialize(new FolderSettings(
+                    values.Get("Path") ?? string.Empty,
+                    values.Get("Filter") ?? string.Empty,
+                    values.Get("EventPrefix") ?? string.Empty)), string.Empty);
     }
 
     public string DescribeStartup(PluginStartupData configuration)

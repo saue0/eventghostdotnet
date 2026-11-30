@@ -25,7 +25,6 @@ public sealed class PluginContractsTests
     {
         IPluginHost host = new HeadlessHost();
 
-        Assert.Null(host.UserInterface.NativeOwner);
         Assert.False(host.UserInterface.Confirm("Continuer ?", "Test"));
     }
 
@@ -46,10 +45,6 @@ public sealed class PluginContractsTests
 
     private sealed class HeadlessUserInterface : IPluginUserInterface
     {
-        public object? NativeOwner => null;
-
-        public bool? ShowDialog(object dialog) => null;
-
         public void ShowMessage(string message, string title)
         {
         }

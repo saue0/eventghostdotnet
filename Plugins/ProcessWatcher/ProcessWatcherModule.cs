@@ -3,7 +3,6 @@ using System.IO;
 using System.Text.Json;
 using EventGhostDotNet.PluginContracts;
 using EventGhostDotNet.Plugins.Shared;
-using System.Windows;
 
 namespace EventGhostDotNet.Plugins.ProcessWatcher;
 
@@ -35,20 +34,30 @@ public sealed class ProcessWatcherModule : IPlugin
         }
         catch (JsonException exception)
         {
-            MessageBox.Show(host.OwnerWindow(), $"La configuration est invalide.\n{exception.Message}",
-                Name, MessageBoxButton.OK, MessageBoxImage.Error);
+            host.UserInterface.ShowMessage($"La configuration est invalide.\n{exception.Message}", Name);
             return null;
         }
-        var values = StartupConfigurationDialog.Show(host.OwnerWindow(), Name,
+
+        var dialog = new UiDialog(
+            Name,
             [
-                new("Nom du processus :", settings.ProcessName),
-                new("Préfixe d'événement :", settings.EventPrefix)
+                new UiField("ProcessName", "Nom du processus :", UiFieldKind.Text, settings.ProcessName),
+                new UiField("EventPrefix", "Préfixe d'événement :", UiFieldKind.Text, settings.EventPrefix)
             ],
-            ValidateSettings);
+            "Enregistrer",
+            result => ValidateSettings(
+            [
+                result.Get("ProcessName") ?? string.Empty,
+                result.Get("EventPrefix") ?? string.Empty
+            ]));
+
+        var values = host.UserInterface.ShowDialog(dialog);
         return values is null
             ? null
             : new PluginStartupData(ConfigurationId, existing?.InstanceId ?? Guid.NewGuid().ToString(),
-                JsonSerializer.Serialize(new ProcessSettings(NormalizeProcessName(values[0]), values[1])), string.Empty);
+                JsonSerializer.Serialize(new ProcessSettings(
+                    NormalizeProcessName(values.Get("ProcessName") ?? string.Empty),
+                    values.Get("EventPrefix") ?? string.Empty)), string.Empty);
     }
 
     public string DescribeStartup(PluginStartupData configuration)

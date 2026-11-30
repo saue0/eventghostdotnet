@@ -1,10 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
 using EventGhostDotNet.PluginContracts;
-using EventGhostDotNet.Plugins.Shared;
 
 namespace EventGhostDotNet.Plugins.Display;
 
@@ -37,8 +33,8 @@ public sealed class DisplayModule : IPlugin
         var monitorService = host.Monitors;
         if (monitorService is null)
         {
-            MessageBox.Show(host.OwnerWindow(), "La gestion des écrans n'est pas disponible sur cette plateforme.",
-                "Écran non pris en charge", MessageBoxButton.OK, MessageBoxImage.Information);
+            host.UserInterface.ShowMessage(
+                "La gestion des écrans n'est pas disponible sur cette plateforme.", "Écran non pris en charge");
             return null;
         }
 
@@ -50,131 +46,76 @@ public sealed class DisplayModule : IPlugin
         catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or
                                            EntryPointNotFoundException or PlatformNotSupportedException)
         {
-            MessageBox.Show(host.OwnerWindow(), $"Impossible d'énumérer les écrans DDC/CI.\n{exception.Message}",
-                "Erreur d'écran", MessageBoxButton.OK, MessageBoxImage.Error);
+            host.UserInterface.ShowMessage(
+                $"Impossible d'énumérer les écrans DDC/CI.\n{exception.Message}", "Erreur d'écran");
             return null;
         }
 
         if (monitors.Count == 0)
         {
-            MessageBox.Show(host.OwnerWindow(), "Aucun écran compatible DDC/CI n'a été détecté.",
-                "Écran introuvable", MessageBoxButton.OK, MessageBoxImage.Information);
+            host.UserInterface.ShowMessage(
+                "Aucun écran compatible DDC/CI n'a été détecté.", "Écran introuvable");
             return null;
         }
 
-        var dialog = new Window
+        var percentage = actionId is BrightnessAction or ContrastAction;
+        var body = new List<UiNode>
         {
-            Title = (existing is null ? "Ajouter : " : "Modifier : ") + ActionTitle(actionId),
-            Owner = host.OwnerWindow(),
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            new UiField("Monitor", "Moniteur compatible DDC/CI :", UiFieldKind.Choice,
+                existing?.Target ?? monitors[0].Key,
+                monitors.Select(monitor => new UiChoice(monitor.Key, monitor.Label)).ToArray(),
+                Hint: values => DescribeCurrentValue(monitorService, code, actionId,
+                    values.GetValueOrDefault("Monitor")))
         };
-        var panel = new StackPanel { Width = 480 };
-        panel.Children.Add(new TextBlock { Text = "Moniteur compatible DDC/CI :" });
-        var selector = new ComboBox
-        {
-            ItemsSource = monitors,
-            DisplayMemberPath = nameof(PlatformMonitor.Label),
-            SelectedItem = existing is null ? monitors[0] :
-                monitors.FirstOrDefault(monitor => string.Equals(monitor.Key, existing.Target, StringComparison.OrdinalIgnoreCase)),
-            Margin = new Thickness(0, 5, 0, 12)
-        };
-        panel.Children.Add(selector);
-
-        TextBox? input = null;
         if (actionId != ReadInputAction)
         {
-            var percentage = actionId is BrightnessAction or ContrastAction;
-            panel.Children.Add(new TextBlock
-            {
-                Text = percentage ? "Valeur en pourcentage (0 à 100) :" : "Code d'entrée VCP (décimal ou hexadécimal) :"
-            });
-            input = new TextBox
-            {
-                Text = existing?.Value ?? (percentage ? "50" : "0x0F"),
-                Margin = new Thickness(0, 5, 0, 12)
-            };
-            panel.Children.Add(input);
+            body.Add(new UiField("Value",
+                percentage ? "Valeur en pourcentage (0 à 100) :" : "Code d'entrée VCP (décimal ou hexadécimal) :",
+                UiFieldKind.Text, existing?.Value ?? (percentage ? "50" : "0x0F")));
         }
 
-        var currentValue = new TextBlock
-        {
-            Foreground = Brushes.Gray,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        panel.Children.Add(currentValue);
+        var dialog = new UiDialog(
+            (existing is null ? "Ajouter : " : "Modifier : ") + ActionTitle(actionId),
+            body,
+            existing is null ? "Ajouter" : "Enregistrer",
+            result => actionId != ReadInputAction && !TryParseValue(actionId, result.Get("Value") ?? "", out _)
+                ? percentage
+                    ? "Saisissez une valeur entre 0 et 100."
+                    : "Saisissez un code entre 0 et 255."
+                : null);
 
-        void UpdateCurrent()
-        {
-            if (selector.SelectedItem is not PlatformMonitor monitor)
-            {
-                currentValue.Text = string.Empty;
-                return;
-            }
-
-            try
-            {
-                var value = monitorService.GetVcpFeature(monitor.Key, code);
-                currentValue.Text = actionId switch
-                {
-                    ReadInputAction or InputSourceAction =>
-                        $"Entrée actuelle : {value.Current} (0x{value.Current:X2}).",
-                    _ => $"Valeur actuelle : {value.Current} sur {value.Maximum}."
-                };
-            }
-            catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or
-                                               DllNotFoundException or EntryPointNotFoundException)
-            {
-                currentValue.Text = $"Valeur actuelle indisponible : {exception.Message}";
-            }
-        }
-
-        selector.SelectionChanged += (_, _) => UpdateCurrent();
-        UpdateCurrent();
-
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true, Padding = new Thickness(12, 6, 12, 6) });
-        var save = new Button
-        {
-            Content = existing is null ? "Ajouter" : "Enregistrer",
-            IsDefault = true,
-            Padding = new Thickness(12, 6, 12, 6)
-        };
-        save.Click += (_, _) =>
-        {
-            if (selector.SelectedItem is not PlatformMonitor)
-            {
-                MessageBox.Show(dialog, "Sélectionnez un moniteur.", "Configuration invalide",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            if (input is not null && !TryParseValue(actionId, input.Text, out _))
-            {
-                MessageBox.Show(dialog,
-                    actionId is BrightnessAction or ContrastAction
-                        ? "Saisissez une valeur entre 0 et 100."
-                        : "Saisissez un code entre 0 et 255.",
-                    "Configuration invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            dialog.DialogResult = true;
-        };
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
-
-        if (dialog.ShowDialog() != true || selector.SelectedItem is not PlatformMonitor selected)
+        var values = host.UserInterface.ShowDialog(dialog);
+        var monitorKey = values?.Get("Monitor");
+        if (values is null || string.IsNullOrWhiteSpace(monitorKey))
             return null;
-        if (input is null)
-            return new PluginActionData(actionId, string.Empty, selected.Key);
-        return TryParseValue(actionId, input.Text, out var parsed)
-            ? new PluginActionData(actionId, parsed.ToString(CultureInfo.InvariantCulture), selected.Key)
+        if (actionId == ReadInputAction)
+            return new PluginActionData(actionId, string.Empty, monitorKey);
+        return TryParseValue(actionId, values.Get("Value") ?? "", out var parsed)
+            ? new PluginActionData(actionId, parsed.ToString(CultureInfo.InvariantCulture), monitorKey)
             : null;
+    }
+
+    private static string DescribeCurrentValue(
+        IMonitorService monitors, byte code, string actionId, string? monitorKey)
+    {
+        if (string.IsNullOrWhiteSpace(monitorKey))
+            return string.Empty;
+
+        try
+        {
+            var value = monitors.GetVcpFeature(monitorKey, code);
+            return actionId switch
+            {
+                ReadInputAction or InputSourceAction =>
+                    $"Entrée actuelle : {value.Current} (0x{value.Current:X2}).",
+                _ => $"Valeur actuelle : {value.Current} sur {value.Maximum}."
+            };
+        }
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException or
+                                           DllNotFoundException or EntryPointNotFoundException)
+        {
+            return $"Valeur actuelle indisponible : {exception.Message}";
+        }
     }
 
     public string DescribeAction(PluginActionData action) => action.ActionId switch

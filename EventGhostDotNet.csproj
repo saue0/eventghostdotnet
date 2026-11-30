@@ -24,7 +24,7 @@
   <ItemGroup>
     <Resource Include="Assets\EventGhostDotNet.ico" />
     <Content Include="Assets\EventGhostDotNet.ico" CopyToOutputDirectory="PreserveNewest" />
-    <None Remove="Plugins\**\bin\**;Plugins\**\obj\**;PluginContracts\**\bin\**;PluginContracts\**\obj\**;Core\**\bin\**;Core\**\obj\**;Tests\**\bin\**;Tests\**\obj\**" />
+    <None Remove="Plugins\**\bin\**;Plugins\**\obj\**;PluginContracts\**\bin\**;PluginContracts\**\obj\**;Core\**\bin\**;Core\**\obj\**;Tests\**\bin\**;Tests\**\obj\**;Ui\Avalonia\**\bin\**;Ui\Avalonia\**\obj\**" />
     <None Update="README.md;Items\README.md;Plugins\CREER_UN_PLUGIN.md;Plugins\*\README.md"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="Always" ExcludeFromSingleFile="true" />
@@ -40,7 +40,7 @@
     <PackageReference Include="Markdig" Version="0.41.3" />
     <PackageReference Include="TextMateSharp" Version="2.0.5" />
     <PackageReference Include="TextMateSharp.Grammars" Version="2.0.5" />
-    <Compile Remove="Plugins\**\*.cs;PluginContracts\**\*.cs;Core\**\*.cs;Tests\**\*.cs" />
+    <Compile Remove="Plugins\**\*.cs;PluginContracts\**\*.cs;Core\**\*.cs;Tests\**\*.cs;Ui\Avalonia\**\*.cs" />
     <ProjectReference Include="Core\EventGhostDotNet.Core.csproj" GlobalPropertiesToRemove="PublishDir" />
     <ProjectReference Include="PluginContracts\PluginContracts.csproj" GlobalPropertiesToRemove="PublishDir" />
     <ProjectReference Include="@(BuiltInPluginProject)" ReferenceOutputAssembly="false" GlobalPropertiesToRemove="PublishDir" />

@@ -1,79 +1,22 @@
-using EventGhostDotNet.Plugins.Shared;
-using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
 using EventGhostDotNet.PluginContracts;
-using WpfBinding = System.Windows.Data.Binding;
-using WpfButton = System.Windows.Controls.Button;
-using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
-using WpfListView = System.Windows.Controls.ListView;
-using WpfMessageBox = System.Windows.MessageBox;
-using WpfOrientation = System.Windows.Controls.Orientation;
-using WpfTextBox = System.Windows.Controls.TextBox;
 
 namespace EventGhostDotNet.Plugins.SystemTrayMenu;
 
-public sealed class SystemTrayMenuEntry : INotifyPropertyChanged
+public sealed class SystemTrayMenuEntry
 {
-    private string _label = string.Empty;
-    private string _eventName = string.Empty;
-    private bool _isSeparator;
-
-    public string Label
-    {
-        get => _label;
-        set
-        {
-            if (_label == value)
-                return;
-            _label = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(DisplayLabel));
-        }
-    }
-
-    public string EventName
-    {
-        get => _eventName;
-        set
-        {
-            if (_eventName == value)
-                return;
-            _eventName = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public bool IsSeparator
-    {
-        get => _isSeparator;
-        set
-        {
-            if (_isSeparator == value)
-                return;
-            _isSeparator = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(DisplayLabel));
-        }
-    }
-
-    [JsonIgnore]
-    public string DisplayLabel => IsSeparator ? "— Séparateur —" : Label;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-
-    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    public string Label { get; set; } = string.Empty;
+    public string EventName { get; set; } = string.Empty;
+    public bool IsSeparator { get; set; }
 }
 
 public sealed class SystemTrayMenuModule : IPlugin
 {
     private const string StartupConfigurationId = "SystemTrayMenu";
+    private const string EntriesKey = "Entries";
+    private const string LabelKey = "Label";
+    private const string EventNameKey = "EventName";
+    private const string SeparatorKey = "IsSeparator";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private IPluginHost? _host;
 
@@ -90,31 +33,30 @@ public sealed class SystemTrayMenuModule : IPlugin
     {
         if (existing is null && host.GetPluginStartupConfigurations(Id).Count > 0)
         {
-            WpfMessageBox.Show(host.OwnerWindow(), "Une configuration System Tray Menu existe déjà.",
-                Name, MessageBoxButton.OK, MessageBoxImage.Information);
+            host.UserInterface.ShowMessage("Une configuration System Tray Menu existe déjà.", Name);
             return null;
         }
 
-        ObservableCollection<SystemTrayMenuEntry> entries;
+        List<SystemTrayMenuEntry> entries;
         try
         {
-            entries = new ObservableCollection<SystemTrayMenuEntry>(
-                existing is null ? [] : ReadEntries(existing.Value));
+            entries = existing is null ? [] : ReadEntries(existing.Value);
         }
         catch (JsonException exception)
         {
-            WpfMessageBox.Show(host.OwnerWindow(), $"La configuration du menu est invalide.\n{exception.Message}",
-                Name, MessageBoxButton.OK, MessageBoxImage.Error);
+            host.UserInterface.ShowMessage(
+                $"La configuration du menu est invalide.\n{exception.Message}", Name);
             return null;
         }
 
-        if (!ShowConfigurationDialog(host.OwnerWindow(), entries))
+        var configured = ShowConfigurationDialog(host, entries);
+        if (configured is null)
             return null;
 
         return new PluginStartupData(
             StartupConfigurationId,
             existing?.InstanceId ?? Guid.NewGuid().ToString(),
-            JsonSerializer.Serialize(entries, JsonOptions),
+            JsonSerializer.Serialize(configured, JsonOptions),
             string.Empty);
     }
 
@@ -206,195 +148,81 @@ public sealed class SystemTrayMenuModule : IPlugin
         }
     }
 
-    private static bool ShowConfigurationDialog(Window owner, ObservableCollection<SystemTrayMenuEntry> entries)
+    private static List<SystemTrayMenuEntry>? ShowConfigurationDialog(
+        IPluginHost host, IReadOnlyList<SystemTrayMenuEntry> entries)
     {
-        var dialog = new Window
-        {
-            Title = "System Tray Menu",
-            Owner = owner,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 650,
-            Height = 500,
-            MinWidth = 560,
-            MinHeight = 420,
-            Padding = new Thickness(12)
-        };
-
-        var layout = new Grid();
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var description = new TextBlock
-        {
-            Text = "Configurez uniquement vos entrées personnalisées. Afficher, Masquer et Sortie sont gérés par l'application.",
-            Margin = new Thickness(0, 0, 0, 8)
-        };
-        Grid.SetRow(description, 0);
-        Grid.SetColumnSpan(description, 2);
-        layout.Children.Add(description);
-
-        var list = new WpfListView { ItemsSource = entries, Margin = new Thickness(0, 0, 8, 8) };
-        var view = new GridView();
-        view.Columns.Add(new GridViewColumn
-        {
-            Header = "Libellé",
-            DisplayMemberBinding = new WpfBinding(nameof(SystemTrayMenuEntry.DisplayLabel)),
-            Width = 250
-        });
-        view.Columns.Add(new GridViewColumn
-        {
-            Header = "Événement",
-            DisplayMemberBinding = new WpfBinding(nameof(SystemTrayMenuEntry.EventName)),
-            Width = 280
-        });
-        list.View = view;
-        Grid.SetRow(list, 1);
-        Grid.SetColumn(list, 0);
-        layout.Children.Add(list);
-
-        var label = new WpfTextBox { Margin = new Thickness(0, 0, 0, 6), IsEnabled = false };
-        var eventName = new WpfTextBox { Margin = new Thickness(0, 0, 0, 6), IsEnabled = false };
-        var fields = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        AddField(fields, 0, "Libellé :", label);
-        AddField(fields, 1, "Événement :", eventName);
-        Grid.SetRow(fields, 2);
-        Grid.SetColumnSpan(fields, 2);
-        layout.Children.Add(fields);
-
-        void UpdateEditor()
-        {
-            var selected = list.SelectedItem as SystemTrayMenuEntry;
-            var canEdit = selected is not null && !selected.IsSeparator;
-            label.IsEnabled = canEdit;
-            eventName.IsEnabled = canEdit;
-            label.Text = canEdit ? selected!.Label : string.Empty;
-            eventName.Text = canEdit ? selected!.EventName : string.Empty;
-        }
-
-        list.SelectionChanged += (_, _) => UpdateEditor();
-        label.TextChanged += (_, _) =>
-        {
-            if (list.SelectedItem is SystemTrayMenuEntry { IsSeparator: false } selected)
-                selected.Label = label.Text;
-        };
-        eventName.TextChanged += (_, _) =>
-        {
-            if (list.SelectedItem is SystemTrayMenuEntry { IsSeparator: false } selected)
-                selected.EventName = eventName.Text;
-        };
-
-        var buttons = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var addItem = new WpfButton { Content = "Élément de menu", Margin = new Thickness(0, 0, 0, 4) };
-        addItem.Click += (_, _) =>
-        {
-            var entry = new SystemTrayMenuEntry { Label = "Nouvelle entrée", EventName = "Menu.Selected" };
-            entries.Add(entry);
-            list.SelectedItem = entry;
-            list.ScrollIntoView(entry);
-        };
-        var addSeparator = new WpfButton { Content = "Séparateur", Margin = new Thickness(0, 0, 0, 4) };
-        addSeparator.Click += (_, _) =>
-        {
-            var entry = new SystemTrayMenuEntry { IsSeparator = true };
-            entries.Add(entry);
-            list.SelectedItem = entry;
-            list.ScrollIntoView(entry);
-        };
-        var delete = new WpfButton { Content = "Supprimer", Margin = new Thickness(0, 12, 0, 4), IsEnabled = false };
-        delete.Click += (_, _) =>
-        {
-            if (list.SelectedItem is not SystemTrayMenuEntry selected)
-                return;
-            var index = entries.IndexOf(selected);
-            entries.Remove(selected);
-            if (entries.Count > 0)
-                list.SelectedIndex = Math.Min(index, entries.Count - 1);
-        };
-        var moveUp = new WpfButton { Content = "Monter", IsEnabled = false };
-        var moveDown = new WpfButton { Content = "Descendre", IsEnabled = false };
-        moveUp.Click += (_, _) => MoveSelected(-1);
-        moveDown.Click += (_, _) => MoveSelected(1);
-        buttons.Children.Add(addItem);
-        buttons.Children.Add(addSeparator);
-        buttons.Children.Add(delete);
-        buttons.Children.Add(moveUp);
-        buttons.Children.Add(moveDown);
-        Grid.SetRow(buttons, 1);
-        Grid.SetColumn(buttons, 1);
-        layout.Children.Add(buttons);
-
-        void MoveSelected(int offset)
-        {
-            if (list.SelectedItem is not SystemTrayMenuEntry selected)
-                return;
-            var index = entries.IndexOf(selected);
-            var newIndex = index + offset;
-            if (newIndex < 0 || newIndex >= entries.Count)
-                return;
-            entries.Move(index, newIndex);
-            list.SelectedItem = selected;
-        }
-
-        list.SelectionChanged += (_, _) =>
-        {
-            var index = list.SelectedIndex;
-            delete.IsEnabled = index >= 0;
-            moveUp.IsEnabled = index > 0;
-            moveDown.IsEnabled = index >= 0 && index < entries.Count - 1;
-        };
-
-        var dialogButtons = new StackPanel
-        {
-            Orientation = WpfOrientation.Horizontal,
-            HorizontalAlignment = WpfHorizontalAlignment.Right,
-            Margin = new Thickness(0, 8, 0, 0)
-        };
-        dialogButtons.Children.Add(new WpfButton { Content = "Annuler", IsCancel = true, MinWidth = 90 });
-        var save = new WpfButton { Content = "OK", IsDefault = true, MinWidth = 90, Margin = new Thickness(8, 0, 0, 0) };
-        save.Click += (_, _) =>
-        {
-            try
+        var dialog = new UiDialog(
+            "System Tray Menu",
+            [
+                new UiText("Configurez uniquement vos entrées personnalisées. Afficher, Masquer et Sortie " +
+                           "sont gérés par l'application."),
+                new UiCollection(
+                    EntriesKey,
+                    entries.Select(ToItem).ToArray(),
+                    [
+                        new UiCollectionAction("Élément de menu", UiCollectionActionKind.AddItem,
+                            Defaults: new Dictionary<string, string>
+                            {
+                                [LabelKey] = "Nouvelle entrée",
+                                [EventNameKey] = "Menu.Selected",
+                                [SeparatorKey] = "false"
+                            }),
+                        new UiCollectionAction("Séparateur", UiCollectionActionKind.AddItem,
+                            Defaults: new Dictionary<string, string>
+                            {
+                                [LabelKey] = string.Empty,
+                                [EventNameKey] = string.Empty,
+                                [SeparatorKey] = "true"
+                            }),
+                        new UiCollectionAction("Supprimer", UiCollectionActionKind.RemoveSelected),
+                        new UiCollectionAction("Monter", UiCollectionActionKind.MoveUp),
+                        new UiCollectionAction("Descendre", UiCollectionActionKind.MoveDown)
+                    ],
+                    ItemFields:
+                    [
+                        new UiField(LabelKey, "Libellé"),
+                        new UiField(EventNameKey, "Événement")
+                    ],
+                    Display: values => values.TryGetValue(SeparatorKey, out var separator) &&
+                                       string.Equals(separator, "true", StringComparison.OrdinalIgnoreCase)
+                        ? "— Séparateur —"
+                        : values.GetValueOrDefault(LabelKey) is { Length: > 0 } label
+                            ? label
+                            : "(sans libellé)")
+            ],
+            "OK",
+            result =>
             {
-                ValidateEntries(entries);
-                dialog.DialogResult = true;
-            }
-            catch (JsonException exception)
-            {
-                WpfMessageBox.Show(dialog, exception.Message, "Configuration invalide",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        };
-        dialogButtons.Children.Add(save);
-        Grid.SetRow(dialogButtons, 3);
-        Grid.SetColumnSpan(dialogButtons, 2);
-        layout.Children.Add(dialogButtons);
+                try
+                {
+                    ValidateEntries(ToEntries(result.GetItems(EntriesKey)));
+                    return null;
+                }
+                catch (JsonException exception)
+                {
+                    return exception.Message;
+                }
+            });
 
-        dialog.Content = layout;
-        UpdateEditor();
-        return dialog.ShowDialog() == true;
+        var values = host.UserInterface.ShowDialog(dialog);
+        return values is null ? null : ToEntries(values.GetItems(EntriesKey));
     }
 
-    private static void AddField(Grid grid, int row, string caption, WpfTextBox textBox)
-    {
-        var label = new TextBlock
+    private static UiItem ToItem(SystemTrayMenuEntry entry) =>
+        new(new Dictionary<string, string>
         {
-            Text = caption,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 6)
-        };
-        Grid.SetRow(label, row);
-        Grid.SetColumn(label, 0);
-        grid.Children.Add(label);
-        Grid.SetRow(textBox, row);
-        Grid.SetColumn(textBox, 1);
-        grid.Children.Add(textBox);
-    }
+            [LabelKey] = entry.Label,
+            [EventNameKey] = entry.EventName,
+            [SeparatorKey] = entry.IsSeparator ? "true" : "false"
+        });
+
+    private static List<SystemTrayMenuEntry> ToEntries(
+        IReadOnlyList<IReadOnlyDictionary<string, string>> items) =>
+        items.Select(item => new SystemTrayMenuEntry
+        {
+            Label = item.GetValueOrDefault(LabelKey) ?? string.Empty,
+            EventName = NormalizeEventName(item.GetValueOrDefault(EventNameKey) ?? string.Empty),
+            IsSeparator = item.TryGetValue(SeparatorKey, out var separator) &&
+                          string.Equals(separator, "true", StringComparison.OrdinalIgnoreCase)
+        }).ToList();
 }

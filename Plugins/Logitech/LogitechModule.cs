@@ -1,9 +1,5 @@
-using EventGhostDotNet.Plugins.Shared;
 using System.ComponentModel;
-using System.Windows;
-using System.Windows.Controls;
 using EventGhostDotNet.PluginContracts;
-using Microsoft.VisualBasic;
 
 namespace EventGhostDotNet.Plugins.Logitech;
 
@@ -92,24 +88,31 @@ public sealed class LogitechModule : IPlugin, IPluginInstanceProvider
         string actionId, PluginActionData? existing, string target, IPluginHost host)
     {
         var hostAction = actionId == "LogitechChangeHost";
-        var value = Interaction.InputBox(
-            hostAction ? "Octets de l'hôte en hexadécimal :" : "Rapport HID en hexadécimal (max. 20 octets) :",
+        var dialog = new UiDialog(
             hostAction ? "Logitech — changer d'hôte" : "Logitech — commande HID",
-            existing?.Value ?? (hostAction ? "01" : "11 01 00 0D"));
-        if (string.IsNullOrEmpty(value))
-            return null;
-        var compact = new string(value.Where(character => !char.IsWhiteSpace(character)).ToArray());
-        var maxLength = hostAction ? 32 : 40;
-        if (compact.Length == 0 || compact.Length > maxLength || compact.Length % 2 != 0 ||
-            compact.Any(character => !Uri.IsHexDigit(character)))
-        {
-            MessageBox.Show(host.OwnerWindow(), hostAction
-                ? "L'hôte doit contenir de 1 à 16 octets hexadécimaux."
-                : "Le rapport doit contenir de 1 à 20 octets hexadécimaux.",
-                "Valeur invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return null;
-        }
-        return new PluginActionData(actionId, value, target);
+            [
+                new UiField("Value",
+                    hostAction
+                        ? "Octets de l'hôte en hexadécimal :"
+                        : "Rapport HID en hexadécimal (max. 20 octets) :",
+                    UiFieldKind.Text, existing?.Value ?? (hostAction ? "01" : "11 01 00 0D"))
+            ],
+            "Continuer",
+            result =>
+            {
+                var compact = new string((result.Get("Value") ?? string.Empty)
+                    .Where(character => !char.IsWhiteSpace(character)).ToArray());
+                var maxLength = hostAction ? 32 : 40;
+                if (compact.Length == 0 || compact.Length > maxLength || compact.Length % 2 != 0 ||
+                    compact.Any(character => !Uri.IsHexDigit(character)))
+                    return hostAction
+                        ? "L'hôte doit contenir de 1 à 16 octets hexadécimaux."
+                        : "Le rapport doit contenir de 1 à 20 octets hexadécimaux.";
+                return null;
+            });
+
+        var values = host.UserInterface.ShowDialog(dialog);
+        return values is null ? null : new PluginActionData(actionId, values.Get("Value") ?? string.Empty, target);
     }
 
     public string DescribeAction(PluginActionData action) => action.ActionId switch
@@ -183,8 +186,8 @@ public sealed class LogitechModule : IPlugin, IPluginInstanceProvider
         IReadOnlyList<LogitechReceiver> receivers;
         if (host.HidDevices is null)
         {
-            MessageBox.Show(host.OwnerWindow(), "La recherche HID n'est pas disponible sur cette plateforme.",
-                "HID non pris en charge", MessageBoxButton.OK, MessageBoxImage.Information);
+            host.UserInterface.ShowMessage(
+                "La recherche HID n'est pas disponible sur cette plateforme.", "HID non pris en charge");
             return null;
         }
         try
@@ -193,42 +196,36 @@ public sealed class LogitechModule : IPlugin, IPluginInstanceProvider
         }
         catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
-            MessageBox.Show(host.OwnerWindow(), $"Impossible de rechercher les récepteurs Logitech.\n{exception.Message}",
-                "Erreur HID", MessageBoxButton.OK, MessageBoxImage.Error);
+            host.UserInterface.ShowMessage(
+                $"Impossible de rechercher les récepteurs Logitech.\n{exception.Message}", "Erreur HID");
             return null;
         }
         if (receivers.Count == 0)
         {
-            MessageBox.Show(host.OwnerWindow(), "Aucun récepteur Logitech Unifying ou Bolt compatible n'a été détecté.",
-                "Récepteur introuvable", MessageBoxButton.OK, MessageBoxImage.Information);
+            host.UserInterface.ShowMessage(
+                "Aucun récepteur Logitech Unifying ou Bolt compatible n'a été détecté.", "Récepteur introuvable");
             return null;
         }
-        var dialog = CreateDialog(host.OwnerWindow(), "Configurer le récepteur Logitech");
-        var panel = new StackPanel { Width = 560 };
-        panel.Children.Add(new TextBlock { Text = "Récepteur HID :" });
-        var selector = new ComboBox
-        {
-            ItemsSource = receivers,
-            DisplayMemberPath = nameof(LogitechReceiver.Label),
-            SelectedItem = existing is null ? receivers[0] :
-                receivers.FirstOrDefault(receiver => string.Equals(receiver.Path, existing.Target, StringComparison.OrdinalIgnoreCase)),
-            Margin = new Thickness(0, 5, 0, 12)
-        };
-        panel.Children.Add(selector);
-        panel.Children.Add(new TextBlock { Text = "Préfixe des événements :" });
-        var prefix = new TextBox { Text = existing?.Value ?? "Logitech", Margin = new Thickness(0, 5, 0, 12) };
-        panel.Children.Add(prefix);
-        AddButtons(dialog, panel, () =>
-        {
-            if (selector.SelectedItem is LogitechReceiver && !string.IsNullOrWhiteSpace(prefix.Text))
-                return true;
-            MessageBox.Show(dialog, "Sélectionnez un récepteur et saisissez un préfixe d'événement.",
-                "Configuration incomplète", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        });
-        return dialog.ShowDialog() == true && selector.SelectedItem is LogitechReceiver receiver
-            ? new PluginActionData("LogitechStart", prefix.Text.Trim(), receiver.Path)
-            : null;
+
+        var dialog = new UiDialog(
+            "Configurer le récepteur Logitech",
+            [
+                new UiField("Receiver", "Récepteur HID :", UiFieldKind.Choice,
+                    existing?.Target ?? receivers[0].Path,
+                    receivers.Select(receiver => new UiChoice(receiver.Path, receiver.Label)).ToArray()),
+                new UiField("Prefix", "Préfixe des événements :", UiFieldKind.Text, existing?.Value ?? "Logitech")
+            ],
+            "Continuer",
+            result => string.IsNullOrWhiteSpace(result.Get("Prefix"))
+                ? "Sélectionnez un récepteur et saisissez un préfixe d'événement."
+                : null);
+
+        var values = host.UserInterface.ShowDialog(dialog);
+        var prefix = values?.Get("Prefix");
+        var receiverPath = values?.Get("Receiver");
+        return values is null || string.IsNullOrWhiteSpace(prefix) || string.IsNullOrWhiteSpace(receiverPath)
+            ? null
+            : new PluginActionData("LogitechStart", prefix.Trim(), receiverPath);
     }
 
     private static string? SelectTarget(PluginActionData? existing, IPluginHost host)
@@ -242,47 +239,20 @@ public sealed class LogitechModule : IPlugin, IPluginInstanceProvider
             .ToList();
         if (targets.Count == 0)
         {
-            MessageBox.Show(host.OwnerWindow(), "Ajoutez d'abord un démarrage Logitech dans la section « Démarrage ».",
-                "Aucun récepteur configuré", MessageBoxButton.OK, MessageBoxImage.Information);
+            host.UserInterface.ShowMessage(
+                "Ajoutez d'abord un démarrage Logitech dans la section « Démarrage ».",
+                "Aucun récepteur configuré");
             return null;
         }
-        var dialog = CreateDialog(host.OwnerWindow(), "Choisir le récepteur Logitech");
-        var panel = new StackPanel { Width = 560 };
-        panel.Children.Add(new TextBlock { Text = "Récepteur associé à cette action :" });
-        var selector = new ComboBox
-        {
-            ItemsSource = targets,
-            DisplayMemberPath = nameof(Target.Label),
-            SelectedItem = existing is null || string.IsNullOrEmpty(existing.Target) ? targets[0] :
-                targets.FirstOrDefault(target => string.Equals(target.Path, existing.Target, StringComparison.OrdinalIgnoreCase)),
-            Margin = new Thickness(0, 5, 0, 12)
-        };
-        panel.Children.Add(selector);
-        AddButtons(dialog, panel, () =>
-        {
-            if (selector.SelectedItem is Target)
-                return true;
-            MessageBox.Show(dialog, "Sélectionnez un récepteur Logitech.", "Récepteur requis",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        });
-        return dialog.ShowDialog() == true && selector.SelectedItem is Target selected ? selected.Path : null;
-    }
 
-    private static Window CreateDialog(Window owner, string title) => new()
-    {
-        Title = title, Owner = owner, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-        SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, Padding = new Thickness(16)
-    };
-
-    private static void AddButtons(Window dialog, StackPanel panel, Func<bool> validate)
-    {
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true, Padding = new Thickness(12, 6, 12, 6) });
-        var save = new Button { Content = "Continuer", IsDefault = true, Padding = new Thickness(12, 6, 12, 6) };
-        save.Click += (_, _) => { if (validate()) dialog.DialogResult = true; };
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        var dialog = new UiDialog(
+            "Choisir le récepteur Logitech",
+            [
+                new UiField("Target", "Récepteur associé à cette action :", UiFieldKind.Choice,
+                    existing?.Target ?? targets[0].Path,
+                    targets.Select(target => new UiChoice(target.Path, target.Label)).ToArray())
+            ],
+            "Continuer");
+        return host.UserInterface.ShowDialog(dialog)?.Get("Target");
     }
 }

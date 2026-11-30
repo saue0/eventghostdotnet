@@ -85,7 +85,8 @@ Les actions reçoivent un `IPluginHost` et un jeton d'annulation :
 - `host.Result` transmet une valeur à l'action suivante de la macro.
 - `host.RaiseEvent(name, payload)` émet un événement que les macros peuvent écouter.
 - `host.GetMacros()` retourne les identifiants et noms des macros configurées ; `host.RunMacroAsync(id, cancellationToken)` exécute une macro active par son identifiant et signale une cible absente ou désactivée.
-- `host.UserInterface` fournit les services d'interface sans dépendance WPF dans le contrat : `NativeOwner` (fenêtre native, `null` pour un hôte sans interface), `ShowDialog(dialog)`, `ShowMessage(message, title)` et `Confirm(message, title)`. Un plugin WPF récupère la fenêtre hôte avec l'extension `OwnerWindow()` de `Plugins\Shared\PluginHostWindows.cs`.
+- `host.UserInterface` fournit `ShowMessage(message, title)`, `Confirm(message, title)` et `ShowDialog(UiDialog)` pour un dialogue déclaratif ; le contrat ne référence aucune API de toolkit.
+- Pour une boîte de dialogue, décrivez-la avec `UiDialog` (`PluginContracts/Ui.cs`) et appelez `host.UserInterface.ShowDialog(uiDialog)` : l'hôte la dessine avec son propre toolkit. `UiCollection` couvre les listes éditables (ajout par sélection de fichiers ou de dossiers, retrait, réordonnancement, édition en ligne ou par sous-dialogue) et un champ `UiFieldKind.Path` ouvre le sélecteur natif de fichier ou de dossier (`UiPickerKind`).
 - `host.IdleTime`, `host.Monitors` et `host.HidDevices` exposent les capacités de la plateforme (inactivité, moniteurs DDC/CI, interfaces HID). Elles peuvent être `null` : testez leur présence et dégradez proprement au lieu d'appeler directement des API Windows.
 
 Les actions longues devraient être asynchrones et vérifier `cancellationToken`. Les macros peuvent s'exécuter simultanément : synchronisez tout état partagé par les actions du plugin. En cas d'échec, signalez-le par une exception plutôt que de retourner une réussite factice.

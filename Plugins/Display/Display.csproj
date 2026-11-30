@@ -1,15 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="..\Shared\PluginHostWindows.cs" Link="PluginHostWindows.cs" />
   </ItemGroup>
 
 </Project>

@@ -1,4 +1,3 @@
-using EventGhostDotNet.Plugins.Shared;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -9,25 +8,6 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 using EventGhostDotNet.PluginContracts;
-using WpfButton = System.Windows.Controls.Button;
-using WpfCheckBox = System.Windows.Controls.CheckBox;
-using WpfGrid = System.Windows.Controls.Grid;
-using WpfGridLength = System.Windows.GridLength;
-using WpfGridUnitType = System.Windows.GridUnitType;
-using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
-using WpfListBox = System.Windows.Controls.ListBox;
-using WpfMessageBox = System.Windows.MessageBox;
-using WpfOrientation = System.Windows.Controls.Orientation;
-using WpfOpenFileDialog = Microsoft.Win32.OpenFileDialog;
-using WpfOpenFolderDialog = Microsoft.Win32.OpenFolderDialog;
-using WpfRowDefinition = System.Windows.Controls.RowDefinition;
-using WpfScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility;
-using WpfScrollViewer = System.Windows.Controls.ScrollViewer;
-using WpfSelectionMode = System.Windows.Controls.SelectionMode;
-using WpfStackPanel = System.Windows.Controls.StackPanel;
-using WpfTextBlock = System.Windows.Controls.TextBlock;
-using WpfTextBox = System.Windows.Controls.TextBox;
-using WpfWindow = System.Windows.Window;
 
 namespace EventGhostDotNet.Plugins.Wallpaper;
 
@@ -57,10 +37,6 @@ public sealed class WallpaperModule : IPlugin
         public bool IncludeSystemInfo { get; init; } = true;
     }
 
-    private sealed record LocalSourceItem(string Path, bool IsDirectory)
-    {
-        public string DisplayName => IsDirectory ? $"[Dossier] {Path}" : Path;
-    }
     private sealed record BingImage(string Url);
     private sealed record InfoRow(string Label, string Value);
 
@@ -92,96 +68,52 @@ public sealed class WallpaperModule : IPlugin
         }
         catch (JsonException exception)
         {
-            WpfMessageBox.Show(host.OwnerWindow(), $"La configuration de l'action est invalide.\n{exception.Message}",
-                Name, System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            host.UserInterface.ShowMessage(
+                $"La configuration de l'action est invalide.\n{exception.Message}", Name);
             return null;
         }
 
-        var dialog = new WpfWindow
-        {
-            Title = existing is null ? "Configurer le fond d'écran Bing" : "Modifier le fond d'écran Bing",
-            Owner = host.OwnerWindow(),
-            WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner,
-            SizeToContent = System.Windows.SizeToContent.WidthAndHeight,
-            ResizeMode = System.Windows.ResizeMode.NoResize,
-            Padding = new System.Windows.Thickness(18)
-        };
-        var panel = new WpfStackPanel { Width = 480 };
-        panel.Children.Add(new WpfTextBlock
-        {
-            Text = "Index de départ (0 = image du jour) :",
-            Margin = new System.Windows.Thickness(0, 0, 0, 5)
-        });
-        var indexBox = new WpfTextBox
-        {
-            Text = settings.StartIndex.ToString(CultureInfo.InvariantCulture),
-            Margin = new System.Windows.Thickness(0, 0, 0, 12)
-        };
-        panel.Children.Add(indexBox);
-        panel.Children.Add(new WpfTextBlock
-        {
-            Text = "Nombre d'images à télécharger (1 à 8) :",
-            Margin = new System.Windows.Thickness(0, 0, 0, 5)
-        });
-        var countBox = new WpfTextBox
-        {
-            Text = settings.ImageCount.ToString(CultureInfo.InvariantCulture),
-            Margin = new System.Windows.Thickness(0, 0, 0, 12)
-        };
-        panel.Children.Add(countBox);
-        var includeSystemInfo = new WpfCheckBox
-        {
-            Content = "Ajouter les informations système sur l'image",
-            IsChecked = settings.IncludeSystemInfo,
-            Margin = new System.Windows.Thickness(0, 0, 0, 12)
-        };
-        panel.Children.Add(includeSystemInfo);
-        panel.Children.Add(new WpfTextBlock
-        {
-            Text = @"Les images préparées seront enregistrées dans %TEMP%\EventGhostDotNet\Wallpaper.",
-            Foreground = System.Windows.Media.Brushes.Gray,
-            TextWrapping = System.Windows.TextWrapping.Wrap,
-            Margin = new System.Windows.Thickness(0, 0, 0, 12)
-        });
+        var dialog = new UiDialog(
+            existing is null ? "Configurer le fond d'écran Bing" : "Modifier le fond d'écran Bing",
+            [
+                new UiField("StartIndex", "Index de départ (0 = image du jour) :", UiFieldKind.Integer,
+                    settings.StartIndex.ToString(CultureInfo.InvariantCulture)),
+                new UiField("ImageCount", "Nombre d'images à télécharger (1 à 8) :", UiFieldKind.Integer,
+                    settings.ImageCount.ToString(CultureInfo.InvariantCulture)),
+                new UiField("IncludeSystemInfo", "Ajouter les informations système sur l'image",
+                    UiFieldKind.Boolean, settings.IncludeSystemInfo ? "true" : "false"),
+                new UiText(@"Les images préparées seront enregistrées dans %TEMP%\EventGhostDotNet\Wallpaper.")
+            ],
+            existing is null ? "Ajouter" : "Enregistrer",
+            ValidateBingSettings);
 
-        var buttons = new WpfStackPanel
-        {
-            Orientation = WpfOrientation.Horizontal,
-            HorizontalAlignment = WpfHorizontalAlignment.Right
-        };
-        buttons.Children.Add(new WpfButton { Content = "Annuler", IsCancel = true });
-        var save = new WpfButton
-        {
-            Content = existing is null ? "Ajouter" : "Enregistrer",
-            IsDefault = true
-        };
-        save.Click += (_, _) =>
-        {
-            if (!int.TryParse(indexBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var startIndex) ||
-                !int.TryParse(countBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var imageCount) ||
-                startIndex is < 0 or > 7 || imageCount is < 1 or > MaximumImageCount ||
-                (long)startIndex + imageCount > MaximumImageCount)
+        var values = host.UserInterface.ShowDialog(dialog);
+        if (values is null)
+            return null;
+        var startIndex = values.GetInteger("StartIndex");
+        var imageCount = values.GetInteger("ImageCount");
+        if (startIndex is null || imageCount is null)
+            return null;
+
+        return new PluginActionData(
+            actionId,
+            JsonSerializer.Serialize(new ActionSettings(startIndex.Value, imageCount.Value)
             {
-                WpfMessageBox.Show(dialog,
-                    "L'index doit être compris entre 0 et 7 et le nombre d'images entre 1 et 8. " +
-                    "La plage demandée ne peut pas dépasser l'index 7.",
-                    "Valeurs invalides", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
-                return;
-            }
+                IncludeSystemInfo = values.GetBoolean("IncludeSystemInfo")
+            }),
+            string.Empty);
+    }
 
-            settings = new ActionSettings(startIndex, imageCount)
-            {
-                IncludeSystemInfo = includeSystemInfo.IsChecked == true
-            };
-            dialog.DialogResult = true;
-        };
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
-
-        return dialog.ShowDialog() == true
-            ? new PluginActionData(actionId, JsonSerializer.Serialize(settings), string.Empty)
-            : null;
+    private static string? ValidateBingSettings(UiResult result)
+    {
+        var startIndex = result.GetInteger("StartIndex");
+        var imageCount = result.GetInteger("ImageCount");
+        if (startIndex is null || imageCount is null ||
+            startIndex is < 0 or > 7 || imageCount is < 1 or > MaximumImageCount ||
+            (long)startIndex + imageCount > MaximumImageCount)
+            return "L'index doit être compris entre 0 et 7 et le nombre d'images entre 1 et 8. " +
+                   "La plage demandée ne peut pas dépasser l'index 7.";
+        return null;
     }
 
     private static PluginActionData? ConfigureLocalImagesAction(
@@ -196,247 +128,76 @@ public sealed class WallpaperModule : IPlugin
         }
         catch (JsonException exception)
         {
-            WpfMessageBox.Show(host.OwnerWindow(), $"La configuration de l'action est invalide.\n{exception.Message}",
-                "Wallpaper", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+            host.UserInterface.ShowMessage(
+                $"La configuration de l'action est invalide.\n{exception.Message}", "Wallpaper");
             return null;
         }
 
-        var dialog = new WpfWindow
-        {
-            Title = existing is null ? "Configurer les images locales" : "Modifier les images locales",
-            Owner = host.OwnerWindow(),
-            WindowStartupLocation = System.Windows.WindowStartupLocation.CenterOwner,
-            Width = 700,
-            Height = 460,
-            MinWidth = 660,
-            MinHeight = 360,
-            Padding = new System.Windows.Thickness(18)
-        };
-        var grid = new WpfGrid();
-        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
-        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
-        grid.RowDefinitions.Add(new WpfRowDefinition { Height = new WpfGridLength(1, WpfGridUnitType.Star) });
-        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
-        grid.RowDefinitions.Add(new WpfRowDefinition { Height = WpfGridLength.Auto });
+        var dialog = new UiDialog(
+            existing is null ? "Configurer les images locales" : "Modifier les images locales",
+            [
+                new UiText("Ajoutez une ou plusieurs images ou un dossier (ses images sont ajoutées par ordre " +
+                           "alphabétique). Les sources sont traitées et appliquées dans l'ordre de la liste ; " +
+                           "utilisez Monter et Descendre pour modifier cet ordre."),
+                new UiField("IncludeSystemInfo", "Ajouter les informations système sur l'image",
+                    UiFieldKind.Boolean, settings.IncludeSystemInfo ? "true" : "false"),
+                new UiCollection(
+                    "Sources",
+                    settings.Paths
+                        .Select(path => new UiItem(new Dictionary<string, string> { ["Path"] = path }))
+                        .ToArray(),
+                    [
+                        new UiCollectionAction("Ajouter des images...", UiCollectionActionKind.AddFromPicker,
+                            ValueKey: "Path",
+                            Filter: "Fichiers image|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|" +
+                                    "Tous les fichiers|*.*",
+                            Multiselect: true),
+                        new UiCollectionAction("Ajouter un dossier...", UiCollectionActionKind.AddFromPicker,
+                            ValueKey: "Path", Picker: UiPickerKind.Folders, Multiselect: true,
+                            FilterPaths: paths =>
+                            {
+                                var accepted = new List<string>();
+                                var ignored = new List<string>();
+                                foreach (var path in paths)
+                                {
+                                    if (ContainsSupportedImages(path))
+                                        accepted.Add(path);
+                                    else
+                                        ignored.Add(path);
+                                }
 
-        var description = new WpfTextBlock
-        {
-            Text = "Ajoutez une ou plusieurs images ou un dossier (ses images sont ajoutées par ordre " +
-                   "alphabétique). Les sources sont traitées et appliquées dans l'ordre de la liste ; " +
-                   "utilisez Monter et Descendre pour modifier cet ordre.",
-            TextWrapping = System.Windows.TextWrapping.Wrap,
-            Margin = new System.Windows.Thickness(0, 0, 0, 10)
-        };
-        grid.Children.Add(description);
+                                return new UiPickerFilterResult(accepted, ignored.Count == 0
+                                    ? null
+                                    : "Ces dossiers ne contiennent aucune image prise en charge " +
+                                      "(JPEG, PNG, BMP, GIF, TIFF) et n'ont pas été ajoutés :\n" +
+                                      string.Join("\n", ignored));
+                            }),
+                        new UiCollectionAction("Retirer la sélection", UiCollectionActionKind.RemoveSelected),
+                        new UiCollectionAction("Monter", UiCollectionActionKind.MoveUp),
+                        new UiCollectionAction("Descendre", UiCollectionActionKind.MoveDown)
+                    ],
+                    AllowMultipleSelection: true,
+                    Display: values => values.TryGetValue("Path", out var path) && Directory.Exists(path)
+                        ? $"[Dossier] {path}"
+                        : values.GetValueOrDefault("Path") ?? string.Empty)
+            ],
+            existing is null ? "Ajouter" : "Enregistrer",
+            result => result.GetItems("Sources").Count == 0
+                ? "Sélectionnez au moins une image ou un dossier."
+                : null);
 
-        var includeSystemInfo = new WpfCheckBox
-        {
-            Content = "Ajouter les informations système sur l'image",
-            IsChecked = settings.IncludeSystemInfo,
-            Margin = new System.Windows.Thickness(0, 0, 0, 12)
-        };
-        WpfGrid.SetRow(includeSystemInfo, 1);
-        grid.Children.Add(includeSystemInfo);
-
-        var fileList = new WpfListBox
-        {
-            MinHeight = 160,
-            SelectionMode = WpfSelectionMode.Extended,
-            DisplayMemberPath = nameof(LocalSourceItem.DisplayName),
-            Margin = new System.Windows.Thickness(0, 0, 0, 10)
-        };
-        WpfScrollViewer.SetVerticalScrollBarVisibility(fileList, WpfScrollBarVisibility.Auto);
-        WpfScrollViewer.SetHorizontalScrollBarVisibility(fileList, WpfScrollBarVisibility.Auto);
-        foreach (var path in settings.Paths)
-            fileList.Items.Add(new LocalSourceItem(path, Directory.Exists(path)));
-        WpfGrid.SetRow(fileList, 2);
-        grid.Children.Add(fileList);
-
-        var fileButtons = new WpfStackPanel
-        {
-            Orientation = WpfOrientation.Horizontal,
-            Margin = new System.Windows.Thickness(0, 0, 0, 12)
-        };
-        var addFiles = new WpfButton { Content = "Ajouter des images...", Margin = new System.Windows.Thickness(0, 0, 8, 0) };
-        addFiles.Click += (_, _) =>
-        {
-            var picker = new WpfOpenFileDialog
-            {
-                Title = "Sélectionner les images locales",
-                Filter = "Fichiers image|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff|Tous les fichiers|*.*",
-                Multiselect = true,
-                CheckFileExists = true
-            };
-            var initialDirectory = GetInitialDirectory(fileList);
-            if (!string.IsNullOrWhiteSpace(initialDirectory))
-                picker.InitialDirectory = initialDirectory;
-            if (picker.ShowDialog(dialog) != true)
-                return;
-
-            foreach (var path in picker.FileNames)
-                AddSourceItem(fileList, path);
-        };
-        fileButtons.Children.Add(addFiles);
-        var addFolder = new WpfButton
-        {
-            Content = "Ajouter un dossier...",
-            Margin = new System.Windows.Thickness(0, 0, 8, 0)
-        };
-        addFolder.Click += (_, _) =>
-        {
-            var picker = new WpfOpenFolderDialog
-            {
-                Title = "Sélectionner un dossier d'images",
-                Multiselect = true
-            };
-            var initialDirectory = GetInitialDirectory(fileList);
-            if (!string.IsNullOrWhiteSpace(initialDirectory))
-                picker.InitialDirectory = initialDirectory;
-            if (picker.ShowDialog(dialog) != true)
-                return;
-
-            var ignoredFolders = new List<string>();
-            foreach (var folder in picker.FolderNames)
-            {
-                if (!ContainsSupportedImages(folder))
-                {
-                    ignoredFolders.Add(folder);
-                    continue;
-                }
-                AddSourceItem(fileList, folder, isDirectory: true);
-            }
-
-            if (ignoredFolders.Count > 0)
-            {
-                WpfMessageBox.Show(dialog,
-                    "Ces dossiers ne contiennent aucune image prise en charge (JPEG, PNG, BMP, GIF, TIFF) " +
-                    "et n'ont pas été ajoutés :\n" + string.Join("\n", ignoredFolders),
-                    "Dossiers ignorés", System.Windows.MessageBoxButton.OK,
-                    System.Windows.MessageBoxImage.Information);
-            }
-        };
-        fileButtons.Children.Add(addFolder);
-        var removeFiles = new WpfButton { Content = "Retirer la sélection" };
-        removeFiles.Click += (_, _) =>
-        {
-            foreach (var item in fileList.SelectedItems.Cast<LocalSourceItem>().ToArray())
-                fileList.Items.Remove(item);
-        };
-        fileButtons.Children.Add(removeFiles);
-        var moveUp = new WpfButton
-        {
-            Content = "Monter",
-            Margin = new System.Windows.Thickness(12, 0, 8, 0)
-        };
-        moveUp.Click += (_, _) => MoveSelectedSources(fileList, -1);
-        fileButtons.Children.Add(moveUp);
-        var moveDown = new WpfButton { Content = "Descendre" };
-        moveDown.Click += (_, _) => MoveSelectedSources(fileList, 1);
-        fileButtons.Children.Add(moveDown);
-        WpfGrid.SetRow(fileButtons, 3);
-        grid.Children.Add(fileButtons);
-
-        var buttons = new WpfStackPanel
-        {
-            Orientation = WpfOrientation.Horizontal,
-            HorizontalAlignment = WpfHorizontalAlignment.Right
-        };
-        buttons.Children.Add(new WpfButton { Content = "Annuler", IsCancel = true });
-        var save = new WpfButton
-        {
-            Content = existing is null ? "Ajouter" : "Enregistrer",
-            IsDefault = true
-        };
-        save.Click += (_, _) =>
-        {
-            if (fileList.Items.Count == 0)
-            {
-                WpfMessageBox.Show(dialog, "Sélectionnez au moins une image ou un dossier.",
-                    "Sources requises", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
-                return;
-            }
-            dialog.DialogResult = true;
-        };
-        buttons.Children.Add(save);
-        WpfGrid.SetRow(buttons, 4);
-        grid.Children.Add(buttons);
-        dialog.Content = grid;
-
-        if (dialog.ShowDialog() != true)
+        var values = host.UserInterface.ShowDialog(dialog);
+        if (values is null)
             return null;
-        var selectedPaths = fileList.Items
-            .Cast<LocalSourceItem>()
-            .Select(item => item.Path)
-            .ToArray();
+
         return new PluginActionData(
             ApplyLocalImagesActionId,
-            JsonSerializer.Serialize(new LocalImagesSettings(selectedPaths)
-            {
-                IncludeSystemInfo = includeSystemInfo.IsChecked == true
-            }),
+            JsonSerializer.Serialize(
+                new LocalImagesSettings(values.GetItemValues("Sources", "Path").ToArray())
+                {
+                    IncludeSystemInfo = values.GetBoolean("IncludeSystemInfo")
+                }),
             string.Empty);
-    }
-
-    private static string? GetInitialDirectory(WpfListBox list)
-    {
-        foreach (var item in list.Items.Cast<LocalSourceItem>())
-        {
-            var directory = item.IsDirectory ? item.Path : Path.GetDirectoryName(item.Path);
-            if (!string.IsNullOrWhiteSpace(directory) && Directory.Exists(directory))
-                return directory;
-        }
-
-        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-        return Directory.Exists(pictures) ? pictures : null;
-    }
-
-    private static void AddSourceItem(WpfListBox list, string path, bool? isDirectory = null)
-    {
-        if (list.Items.Cast<LocalSourceItem>()
-            .Any(item => string.Equals(item.Path, path, StringComparison.OrdinalIgnoreCase)))
-            return;
-        list.Items.Add(new LocalSourceItem(path, isDirectory ?? Directory.Exists(path)));
-    }
-
-    private static void MoveSelectedSources(WpfListBox list, int offset)
-    {
-        var selected = list.SelectedItems.Cast<LocalSourceItem>().ToHashSet();
-        if (selected.Count == 0)
-            return;
-
-        var items = list.Items.Cast<LocalSourceItem>().ToList();
-        var changed = false;
-        if (offset < 0)
-        {
-            for (var index = 0; index < items.Count; index++)
-            {
-                if (!selected.Contains(items[index]) || index == 0 || selected.Contains(items[index - 1]))
-                    continue;
-                (items[index - 1], items[index]) = (items[index], items[index - 1]);
-                changed = true;
-            }
-        }
-        else
-        {
-            for (var index = items.Count - 1; index >= 0; index--)
-            {
-                if (!selected.Contains(items[index]) || index == items.Count - 1 ||
-                    selected.Contains(items[index + 1]))
-                    continue;
-                (items[index], items[index + 1]) = (items[index + 1], items[index]);
-                changed = true;
-            }
-        }
-
-        if (!changed)
-            return;
-
-        list.Items.Clear();
-        foreach (var item in items)
-            list.Items.Add(item);
-        foreach (var item in items.Where(selected.Contains))
-            list.SelectedItems.Add(item);
-        list.ScrollIntoView(items.First(selected.Contains));
     }
 
     private static bool ContainsSupportedImages(string folder)

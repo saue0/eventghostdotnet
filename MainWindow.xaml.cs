@@ -222,15 +222,8 @@ public partial class MainWindow : Window
 
     private sealed class PluginUserInterface(Window window) : IPluginUserInterface
     {
-        public object? NativeOwner => window;
-
-        public bool? ShowDialog(object dialog)
-        {
-            if (dialog is not Window wpfDialog)
-                throw new ArgumentException("La boîte de dialogue doit être une fenêtre WPF.", nameof(dialog));
-            wpfDialog.Owner ??= window;
-            return wpfDialog.ShowDialog();
-        }
+        public UiResult? ShowDialog(UiDialog dialog) =>
+            Ui.WpfUiDialogRenderer.Show(window, dialog);
 
         public void ShowMessage(string message, string title) =>
             MessageBox.Show(window, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
