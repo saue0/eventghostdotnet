@@ -40,3 +40,9 @@
 ## Priorité 5 — Refactor de fond
 
 - [x] **Extraire le moteur de macros** — les modèles d'items (`ConfigurationItem`, `ConfigurationRoot`, `StartupSection`, `MacroGroup`, `MacroDefinition`, `MacroEvent`, `MacroAction`, `PluginStartupConfiguration`) vivent dans `Core/Items` sans WPF ; l'arbre assemble ses enfants via `TreeChildrenConverter`. `MacroEngine` exécute la boucle d'actions, les branches et les sauts derrière `IMacroExecutionHost` (journal, dialogues, notifications, PowerShell, plugins, actions système), avec `MacroExecutionContext`, `MacroNavigation` et `SystemActionExecutor`. `MainWindow` ne garde que le câblage WPF et `ExecuteMacroInSessionAsync`. Vérifié par `MacroEngineTests` et `MacroNavigationTests` avec un hôte factice (123 tests `Core`). *(Core/Items, Core/Macros, MainWindow.MacroHost.cs — L)*
+
+## Backlog — retours interface
+
+- [ ] **Historique des notifications redimensionnable en hauteur** — rendre la fenêtre redimensionnable verticalement tout en gardant le plafond actuel de 460 px et le défilement interne de la liste. *(NotificationHistoryWindow.xaml(.cs) — S)*
+- [ ] **Chemins longs dans les listes** — tronquer les entrées avec une ellipse et afficher le chemin complet en infobulle au lieu de la barre de défilement horizontale. *(Ui/WpfUiDialogRenderer.cs, Ui/Avalonia/AvaloniaUiDialogRenderer.cs — S/M)*
+- [ ] **Test des dialogues de plugins** — vérifier après redémarrage le redimensionnement des dialogues Wallpaper, Scheduler, SystemTrayMenu, Display, Logitech, FileWatcher et ProcessWatcher. *(Validation manuelle — S)*
