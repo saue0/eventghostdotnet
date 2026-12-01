@@ -387,8 +387,12 @@ public sealed class SchedulerModule : IPlugin
                 }
             }
 
-            for (var value = from; value <= to; value += step)
+            for (var value = from; ; value += step)
+            {
                 values[value] = true;
+                if (step > to - value)
+                    break;
+            }
         }
         return true;
     }
@@ -428,7 +432,7 @@ public sealed class SchedulerModule : IPlugin
         "Once" => $"Le {schedule.Date} à {schedule.Time} → {schedule.EventName}",
         "Idle" => $"Inactivité {schedule.IdleSeconds} s → {schedule.EventName}",
         "Interval" => $"Répétition toutes les {schedule.IntervalSeconds} s → {schedule.EventName}",
-        "Cron" => $"Cron {schedule.Cron} → {schedule.EventName}",
+        "Cron" => $"Cron {schedule.Cron} — {SchedulerDialogs.DescribeCron(schedule.Cron)} → {schedule.EventName}",
         _ => throw new JsonException("Type de planification inconnu.")
     };
 

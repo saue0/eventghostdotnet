@@ -127,11 +127,61 @@ internal static class SchedulerDialogs
                     VisibleWhen: values => IsKind(values, "Interval")),
                 new UiField(CronKey,
                     "Expression cron (minute heure jour-du-mois mois jour-de-semaine, ex. 0 * * * *) :",
-                    UiFieldKind.Text, schedule.Cron, VisibleWhen: values => IsKind(values, "Cron")),
+                    UiFieldKind.Text, schedule.Cron, VisibleWhen: values => IsKind(values, "Cron"),
+                    Hint: values => DescribeCron(Get(values, CronKey))),
                 new UiField(EventKey, "Nom de l'événement :", UiFieldKind.Text, schedule.EventName)
             ],
             "Enregistrer",
             ValidateScheduleDialog);
+
+    internal static string DescribeCron(string expression)
+    {
+        if (!SchedulerModule.TryParseCron(expression, out var cron, out var error))
+            return $"Expression invalide : {error}";
+
+        var minutes = Selected(cron!.Minutes, 0);
+        var hours = Selected(cron.Hours, 0);
+        var time = minutes.Length == 1 && hours.Length == 1
+            ? $"À {hours[0]:00}:{minutes[0]:00}"
+            : $"{(minutes.Length == 60 ? "À chaque minute" :
+                minutes.Length == 1 ? $"À la minute {minutes[0]}" : $"Aux minutes {Format(minutes)}")} " +
+              $"{(hours.Length == 24 ? "de chaque heure" :
+                hours.Length == 1 ? $"de l'heure {hours[0]}" : $"des heures {Format(hours)}")}";
+
+        var monthDays = Selected(cron.DaysOfMonth, 1);
+        var weekdays = Selected(cron.DaysOfWeek, 0);
+        var months = Selected(cron.Months, 1);
+        string[] dayNames = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+        string[] monthNames =
+            ["", "janvier", "février", "mars", "avril", "mai", "juin",
+                "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+        var date = new List<string>();
+        if (cron.DayOfMonthRestricted && cron.DayOfWeekRestricted)
+        {
+            date.Add($"jour du mois : {Format(monthDays)} ou jour de semaine : {Format(weekdays, dayNames)}");
+        }
+        else
+        {
+            if (monthDays.Length != 31)
+                date.Add($"jour du mois : {Format(monthDays)}");
+            if (weekdays.Length != 7)
+                date.Add($"jour de semaine : {Format(weekdays, dayNames)}");
+        }
+
+        if (months.Length != 12)
+            date.Add($"mois : {Format(months, monthNames)}");
+
+        return $"{time} {(date.Count == 0 ? "chaque jour" : $"; {string.Join(" ; ", date)}")} (heure locale).";
+    }
+
+    private static int[] Selected(bool[] values, int min) =>
+        Enumerable.Range(min, values.Length - min).Where(index => values[index]).ToArray();
+
+    private static string Format(int[] values, string[]? names = null) =>
+        string.Join(", ", values.Select(value => names is null
+            ? value.ToString(CultureInfo.InvariantCulture)
+            : names[value]));
 
     private static string? ValidateScheduleDialog(UiResult result)
     {

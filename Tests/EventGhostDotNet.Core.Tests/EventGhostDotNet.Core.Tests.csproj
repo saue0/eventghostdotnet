@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Core\EventGhostDotNet.Core.csproj" />
     <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
+    <ProjectReference Include="..\..\Plugins\Scheduler\Scheduler.csproj" />
   </ItemGroup>
 
 </Project>

@@ -8,6 +8,7 @@
     <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
     <Compile Include="..\Shared\StartupTaskGroup.cs" Link="StartupTaskGroup.cs" />
     <InternalsVisibleTo Include="Scheduler.Tests" />
+    <InternalsVisibleTo Include="EventGhostDotNet.Core.Tests" />
   </ItemGroup>
 
 </Project>
