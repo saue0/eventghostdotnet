@@ -19,6 +19,8 @@ Dans **Démarrage**, ajoutez ou modifiez **Planificateur**. Une configuration co
 
 Chaque champ accepte `*`, une valeur, une plage `a-b`, un pas `*/n` ou `a-b/n`, et des listes séparées par des virgules. Les mois acceptent `JAN` à `DEC` et les jours `SUN` à `SAT` (insensibles à la casse). Le jour de semaine va de `0` (dimanche) à `6` (samedi), `7` étant aussi accepté pour dimanche.
 
+Lors de la saisie, une description en français apparaît sous l'expression et se met à jour automatiquement ; une expression invalide y affiche son erreur.
+
 | Expression | Effet |
 | --- | --- |
 | `0 * * * *` | À chaque heure pile. |
