@@ -19,6 +19,8 @@
     <ProjectReference Include="..\..\Core\EventGhostDotNet.Core.csproj" />
     <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
     <ProjectReference Include="..\..\Plugins\Scheduler\Scheduler.csproj" />
+    <ProjectReference Include="..\..\Plugins\ProcessWatcher\ProcessWatcher.csproj" />
+    <ProjectReference Include="..\..\Plugins\WebRequest\WebRequest.csproj" />
   </ItemGroup>
 
 </Project>

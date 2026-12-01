@@ -92,6 +92,7 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                         var message = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
                         actionContext.Result = message;
                         host.ShowMessage(macro.Name, message);
+                        actionContext.Log($"Message affiché ({message.Length} caractère(s)).");
                         break;
                     case MacroActionKind.Notify:
                         if (string.IsNullOrWhiteSpace(action.Value))

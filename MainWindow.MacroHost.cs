@@ -33,7 +33,60 @@ public partial class MainWindow : IMacroExecutionHost
         CreateActionContext(sessionToken, initialResult, triggerEvent, logIndentLevel);
 
     void IMacroExecutionHost.ShowMessage(string title, string message) =>
-        MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+        ShowActionMessage(title, message);
+
+    private void ShowActionMessage(string title, string message)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => ShowActionMessage(title, message));
+            return;
+        }
+
+        var content = new System.Windows.Controls.TextBox
+        {
+            Text = message,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = System.Windows.TextWrapping.Wrap,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            BorderThickness = new Thickness(0),
+            Margin = new Thickness(0, 0, 0, 12),
+            Padding = new Thickness(2)
+        };
+        var close = new System.Windows.Controls.Button
+        {
+            Content = "Fermer",
+            IsDefault = true,
+            IsCancel = true,
+            MinWidth = 90,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+        };
+        var dialog = new Window
+        {
+            Title = title,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 720,
+            Height = 500,
+            MinWidth = 420,
+            MinHeight = 240,
+            ResizeMode = ResizeMode.CanResizeWithGrip,
+            Padding = new Thickness(16)
+        };
+        close.Click += (_, _) => dialog.Close();
+        dialog.Content = new System.Windows.Controls.DockPanel
+        {
+            Children =
+            {
+                close,
+                content
+            }
+        };
+        System.Windows.Controls.DockPanel.SetDock(close, System.Windows.Controls.Dock.Bottom);
+        dialog.ShowDialog();
+    }
 
     bool IMacroExecutionHost.AskYesNo(string title, string message) =>
         MessageBox.Show(this, message, title, MessageBoxButton.YesNo, MessageBoxImage.Question,

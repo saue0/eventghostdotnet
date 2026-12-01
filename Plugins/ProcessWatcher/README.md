@@ -10,7 +10,13 @@ Dans la section **Démarrage**, ajoutez **Surveillance de processus**, puis sais
 
 ## Actions
 
-Ce plugin ne fournit pas d'action de macro ; il est configuré dans la section **Démarrage**.
+| Action | Fonction |
+| --- | --- |
+| **Lancer un processus** | Lance un programme ou une commande avec une ligne de paramètres facultative. Le lancement est asynchrone : la macro ne reste pas en attente de la fin du processus. |
+
+Dans l'action, sélectionnez ou saisissez le programme à lancer, puis ses paramètres sous la forme attendue par le programme. Par exemple, `notepad.exe` avec `"C:\Temp\Mon fichier.txt"`.
+
+Lorsqu'un chemin absolu est indiqué pour le programme, son dossier est utilisé comme dossier de travail. Dans le cas contraire, Windows recherche la commande dans l'environnement courant.
 
 ## Événements
 

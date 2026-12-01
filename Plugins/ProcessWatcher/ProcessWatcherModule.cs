@@ -8,6 +8,7 @@ namespace EventGhostDotNet.Plugins.ProcessWatcher;
 
 public sealed class ProcessWatcherModule : IPlugin
 {
+    private const string LaunchProcessAction = "LaunchProcess";
     private const string ConfigurationId = "Process";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly StartupTaskGroup _tasks = new();
@@ -16,7 +17,10 @@ public sealed class ProcessWatcherModule : IPlugin
 
     public string Id => "ProcessWatcher";
     public string Name => "Surveillance de processus";
-    public IReadOnlyList<PluginActionDescriptor> Actions { get; } = [];
+    public IReadOnlyList<PluginActionDescriptor> Actions { get; } =
+    [
+        new(LaunchProcessAction, "Lancer un processus")
+    ];
     public bool HasStartupConfiguration => true;
 
     public PluginStartupData CreateDefaultStartupConfiguration() =>
@@ -86,14 +90,59 @@ public sealed class ProcessWatcherModule : IPlugin
         return Task.CompletedTask;
     }
 
-    public PluginActionData? ConfigureAction(string actionId, PluginActionData? existing, IPluginHost host) =>
-        throw new InvalidOperationException($"{Name} ne fournit pas d'actions de macro.");
+    public PluginActionData? ConfigureAction(string actionId, PluginActionData? existing, IPluginHost host)
+    {
+        if (actionId != LaunchProcessAction)
+            throw new InvalidOperationException($"Action de processus inconnue : {actionId}");
 
-    public string DescribeAction(PluginActionData action) =>
-        throw new InvalidOperationException($"{Name} ne fournit pas d'actions de macro.");
+        var dialog = new UiDialog(
+            existing is null ? "Lancer un processus" : "Modifier le lancement du processus",
+            [
+                new UiField("Executable", "Programme à lancer :", UiFieldKind.Path,
+                    existing?.Target, Filter: "Programmes|*.exe;*.com;*.bat;*.cmd|Tous les fichiers|*.*"),
+                new UiField("Arguments", "Paramètres (facultatifs) :", UiFieldKind.Text,
+                    existing?.Value)
+            ],
+            existing is null ? "Ajouter" : "Enregistrer",
+            result => string.IsNullOrWhiteSpace(result.Get("Executable"))
+                ? "Indiquez le programme ou la commande à lancer."
+                : null);
 
-    public Task ExecuteActionAsync(PluginActionData action, IPluginHost host, CancellationToken cancellationToken) =>
-        throw new InvalidOperationException($"{Name} ne fournit pas d'actions de macro.");
+        var values = host.UserInterface.ShowDialog(dialog);
+        if (values is null)
+            return null;
+
+        var executable = values.Get("Executable")?.Trim() ?? string.Empty;
+        return new PluginActionData(
+            actionId,
+            values.Get("Arguments")?.Trim() ?? string.Empty,
+            executable);
+    }
+
+    public string DescribeAction(PluginActionData action)
+    {
+        if (action.ActionId != LaunchProcessAction)
+            throw new InvalidOperationException($"Action de processus inconnue : {action.ActionId}");
+
+        return string.IsNullOrWhiteSpace(action.Value)
+            ? $"Lancer {action.Target}"
+            : $"Lancer {action.Target} {action.Value}";
+    }
+
+    public Task ExecuteActionAsync(
+        PluginActionData action, IPluginHost host, CancellationToken cancellationToken)
+    {
+        if (action.ActionId != LaunchProcessAction)
+            throw new InvalidOperationException($"Action de processus inconnue : {action.ActionId}");
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var process = Process.Start(CreateStartInfo(action.Target, action.Value))
+            ?? throw new InvalidOperationException($"Impossible de lancer le processus : {action.Target}");
+        host.Log(string.IsNullOrWhiteSpace(action.Value)
+            ? $"Processus lancé : {action.Target}."
+            : $"Processus lancé : {action.Target} {action.Value}.");
+        return Task.CompletedTask;
+    }
 
     public Task ResetAsync() => _tasks.StopAsync();
 
@@ -130,6 +179,27 @@ public sealed class ProcessWatcherModule : IPlugin
             foreach (var process in processes)
                 process.Dispose();
         }
+    }
+
+    internal static ProcessStartInfo CreateStartInfo(string executable, string? arguments)
+    {
+        var fileName = executable?.Trim() ?? string.Empty;
+        if (fileName.Length == 0)
+            throw new InvalidOperationException("Indiquez le programme ou la commande à lancer.");
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = fileName,
+            Arguments = arguments?.Trim() ?? string.Empty,
+            UseShellExecute = false
+        };
+        if (Path.IsPathFullyQualified(fileName))
+        {
+            var directory = Path.GetDirectoryName(fileName);
+            if (!string.IsNullOrWhiteSpace(directory))
+                startInfo.WorkingDirectory = directory;
+        }
+        return startInfo;
     }
 
     private static ProcessSettings ReadSettings(string? value)

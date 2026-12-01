@@ -274,7 +274,7 @@ public sealed class MacroEngineTests
 
         Assert.Equal([("Dialogue", "message")], host.Messages);
         Assert.Equal([("titre", "texte", "clé")], host.Notifications);
-        Assert.Equal(["Oui"], host.ActionLogs);
+        Assert.Equal(["Message affiché (7 caractère(s)).", "Oui"], host.ActionLogs);
         Assert.Equal(1, host.Beeps);
     }
 
