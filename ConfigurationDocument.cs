@@ -17,6 +17,7 @@ internal sealed class DisplaySettings
 {
     public bool ShowToolbar { get; set; } = true;
     public bool AutoExpandOnEvent { get; set; } = true;
+    public bool AutoScrollLog { get; set; } = true;
     public bool ShowTime { get; set; } = true;
     public bool DateStamp { get; set; }
     public bool Indent { get; set; }

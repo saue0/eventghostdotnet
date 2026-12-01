@@ -67,6 +67,13 @@ public partial class MainWindow
         PersistDisplaySettings();
     }
 
+    private void AutoScrollLog_Click(object sender, RoutedEventArgs e)
+    {
+        if (AutoScrollLogMenuItem.IsChecked == true)
+            ScrollLogToEnd();
+        PersistDisplaySettings();
+    }
+
     private void ShowDebugLog_Click(object sender, RoutedEventArgs e)
     {
         LogDebugFilter.IsChecked = ShowDebugLogMenuItem.IsChecked;

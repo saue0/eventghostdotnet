@@ -239,6 +239,8 @@
                           IsCheckable="True" IsChecked="True" Click="LogCategoryFilter_Click"/>
                 <MenuItem x:Name="ShowDebugLogMenuItem" Header="Log Debug Info"
                           IsCheckable="True" IsChecked="True" Click="ShowDebugLog_Click"/>
+                <MenuItem x:Name="AutoScrollLogMenuItem" Header="Défilement automatique du journal"
+                          IsCheckable="True" IsChecked="True" Click="AutoScrollLog_Click"/>
                 <Separator/>
                 <MenuItem x:Name="IndentLogMenuItem" Header="Indenter le journal"
                           IsCheckable="True" IsChecked="False" Click="LogDisplayOption_Click"/>
@@ -358,7 +360,16 @@
                              PreviewMouseMove="LogList_PreviewMouseMove" MouseLeave="LogList_MouseLeave">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <ContentPresenter Content="{Binding Display}" AutomationProperties.Name="{Binding Text}"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding IconGlyph}"
+                                               FontFamily="Segoe MDL2 Assets"
+                                               Width="20"
+                                               Margin="{Binding IconMargin}"
+                                               Foreground="{Binding IconBrush}"
+                                               VerticalAlignment="Center"
+                                               AutomationProperties.Name="{Binding IconName}"/>
+                                    <ContentPresenter Content="{Binding Display}" AutomationProperties.Name="{Binding Text}"/>
+                                </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                         <ListBox.CommandBindings>

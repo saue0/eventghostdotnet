@@ -107,6 +107,14 @@ public partial class MainWindow : Window
             Payload = payload;
             SourceId = sourceId;
             Level = level;
+            (IconGlyph, IconName, IconBrush) = _category switch
+            {
+                LogCategory.Macro => ("\uE713", "Macro", Brushes.LightSkyBlue),
+                LogCategory.Action => ("\uE768", "Action", Brushes.LightGray),
+                _ => eventName is not null
+                    ? ("\uE945", "Événement", Brushes.Orange)
+                    : (string.Empty, string.Empty, Brushes.Transparent)
+            };
             RefreshDisplay(showTime: true, dateStamp: false, indent: false);
         }
 
@@ -116,6 +124,10 @@ public partial class MainWindow : Window
         public LogLevel Level { get; }
         public LogCategory Category => _category;
         private System.Windows.Media.Brush LevelColor { get; }
+        public string IconGlyph { get; }
+        public string IconName { get; }
+        public System.Windows.Media.Brush IconBrush { get; }
+        public Thickness IconMargin { get; private set; } = new(0, 0, 6, 0);
         public TextBlock Display => _display;
         public string Text => _text;
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -127,8 +139,9 @@ public partial class MainWindow : Window
                 prefix += $"[{_timestamp.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}] ";
             if (showTime)
                 prefix += $"[{_timestamp.ToString("HH:mm:ss", CultureInfo.InvariantCulture)}] ";
-            if (indent && _indentLevel > 0)
-                prefix = new string(' ', _indentLevel * 2) + prefix;
+            var iconIndent = indent ? _indentLevel * 14 : 0;
+            IconMargin = new Thickness(iconIndent, 0, 6, 0);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconMargin)));
 
             var display = new TextBlock { Foreground = LevelColor };
             display.Inlines.Add(new Run(prefix));
@@ -1845,6 +1858,7 @@ public partial class MainWindow : Window
     {
         ShowToolbar = ToolbarVisibilityMenuItem.IsChecked == true,
         AutoExpandOnEvent = AutoExpandOnEventMenuItem.IsChecked == true,
+        AutoScrollLog = AutoScrollLogMenuItem.IsChecked == true,
         ShowTime = ShowLogTimeMenuItem.IsChecked == true,
         DateStamp = DateStampLogMenuItem.IsChecked == true,
         Indent = IndentLogMenuItem.IsChecked == true,
@@ -1866,6 +1880,7 @@ public partial class MainWindow : Window
             MainToolBarTray.Visibility = settings.ShowToolbar ? Visibility.Visible : Visibility.Collapsed;
             AutoExpandOnEventMenuItem.IsChecked = settings.AutoExpandOnEvent;
             _autoExpandOnEvent = settings.AutoExpandOnEvent;
+            AutoScrollLogMenuItem.IsChecked = settings.AutoScrollLog;
             ShowLogTimeMenuItem.IsChecked = settings.ShowTime;
             DateStampLogMenuItem.IsChecked = settings.DateStamp;
             IndentLogMenuItem.IsChecked = settings.Indent;
@@ -1959,7 +1974,8 @@ public partial class MainWindow : Window
 
     private void ScrollLogToEnd()
     {
-        if (LogList.Items.Count == 0 || LogList.SelectedItems.Count != 0)
+        if (AutoScrollLogMenuItem.IsChecked != true ||
+            LogList.Items.Count == 0)
             return;
 
         FindScrollViewer(LogList)?.ScrollToVerticalOffset(double.PositiveInfinity);
