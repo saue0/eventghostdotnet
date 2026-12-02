@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using EventGhostDotNet.PluginContracts;
@@ -9,6 +10,11 @@ namespace EventGhostDotNet.Plugins.ProcessWatcher;
 public sealed class ProcessWatcherModule : IPlugin
 {
     private const string LaunchProcessAction = "LaunchProcess";
+    private const string IsProcessRunningAction = "IsProcessRunning";
+    private const string StopProcessAction = "StopProcess";
+    private const string RestartProcessAction = "RestartProcess";
+    private const string WaitForProcessAction = "WaitForProcess";
+    private const string GetProcessIdsAction = "GetProcessIds";
     private const string ConfigurationId = "Process";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly StartupTaskGroup _tasks = new();
@@ -19,7 +25,12 @@ public sealed class ProcessWatcherModule : IPlugin
     public string Name => "Surveillance de processus";
     public IReadOnlyList<PluginActionDescriptor> Actions { get; } =
     [
-        new(LaunchProcessAction, "Lancer un processus")
+        new(LaunchProcessAction, "Lancer un processus"),
+        new(IsProcessRunningAction, "Vérifier si un processus est actif"),
+        new(StopProcessAction, "Arrêter un processus"),
+        new(RestartProcessAction, "Redémarrer un processus"),
+        new(WaitForProcessAction, "Attendre la fin d'un processus"),
+        new(GetProcessIdsAction, "Obtenir les PID d'un processus")
     ];
     public bool HasStartupConfiguration => true;
 
@@ -92,6 +103,36 @@ public sealed class ProcessWatcherModule : IPlugin
 
     public PluginActionData? ConfigureAction(string actionId, PluginActionData? existing, IPluginHost host)
     {
+        if (actionId is IsProcessRunningAction or StopProcessAction or RestartProcessAction
+            or WaitForProcessAction or GetProcessIdsAction)
+        {
+            var title = ActionTitle(actionId);
+            var canStop = actionId is StopProcessAction or RestartProcessAction;
+            List<UiNode> fields =
+            [
+                new UiField("ProcessName", "Nom du processus (avec ou sans .exe) :", UiFieldKind.Text,
+                    existing?.Target)
+            ];
+            if (canStop)
+            {
+                fields.Add(new UiField("GraceSeconds", "Délai avant arrêt forcé (secondes, 0 à 300) :",
+                    UiFieldKind.Integer, existing?.Value ?? "10"));
+                fields.Add(new UiText("Toutes les instances correspondantes seront arrêtées. " +
+                    "Un arrêt forcé peut entraîner une perte de données."));
+            }
+            var checkDialog = new UiDialog(
+                existing is null ? title : $"Modifier : {title}",
+                fields,
+                existing is null ? "Ajouter" : "Enregistrer",
+                result => ValidateProcessName(result.Get("ProcessName")) ??
+                    (canStop ? ValidateGraceSeconds(result.Get("GraceSeconds")) : null));
+            var checkValues = host.UserInterface.ShowDialog(checkDialog);
+            return checkValues is null
+                ? null
+                : new PluginActionData(actionId, canStop ? checkValues.Get("GraceSeconds") ?? string.Empty : string.Empty,
+                    NormalizeProcessName(checkValues.Get("ProcessName") ?? string.Empty));
+        }
+
         if (actionId != LaunchProcessAction)
             throw new InvalidOperationException($"Action de processus inconnue : {actionId}");
 
@@ -121,6 +162,11 @@ public sealed class ProcessWatcherModule : IPlugin
 
     public string DescribeAction(PluginActionData action)
     {
+        if (action.ActionId == IsProcessRunningAction)
+            return $"Vérifier si {action.Target} est actif";
+        if (action.ActionId is StopProcessAction or RestartProcessAction or WaitForProcessAction or GetProcessIdsAction)
+            return $"{ActionTitle(action.ActionId)} : {action.Target}";
+
         if (action.ActionId != LaunchProcessAction)
             throw new InvalidOperationException($"Action de processus inconnue : {action.ActionId}");
 
@@ -129,19 +175,117 @@ public sealed class ProcessWatcherModule : IPlugin
             : $"Lancer {action.Target} {action.Value}";
     }
 
-    public Task ExecuteActionAsync(
+    public async Task ExecuteActionAsync(
         PluginActionData action, IPluginHost host, CancellationToken cancellationToken)
     {
-        if (action.ActionId != LaunchProcessAction)
+        if (action.ActionId is not (LaunchProcessAction or IsProcessRunningAction or StopProcessAction
+            or RestartProcessAction or WaitForProcessAction or GetProcessIdsAction))
             throw new InvalidOperationException($"Action de processus inconnue : {action.ActionId}");
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var process = Process.Start(CreateStartInfo(action.Target, action.Value))
+        if (action.ActionId != LaunchProcessAction)
+        {
+            var error = ValidateProcessName(action.Target);
+            if (error is not null)
+                throw new InvalidOperationException(error);
+            var processName = NormalizeProcessName(action.Target);
+            if (action.ActionId == IsProcessRunningAction)
+            {
+                var isRunning = IsRunning(processName);
+                host.Result = isRunning;
+                host.Log(isRunning
+                    ? $"Processus actif : {processName}."
+                    : $"Processus non actif : {processName}.");
+                return;
+            }
+
+            var graceError = action.ActionId is StopProcessAction or RestartProcessAction
+                ? ValidateGraceSeconds(action.Value) : null;
+            if (graceError is not null)
+                throw new InvalidOperationException(graceError);
+
+            var processes = Process.GetProcessesByName(processName);
+            try
+            {
+                if (action.ActionId == GetProcessIdsAction)
+                {
+                    var ids = processes.Select(process => process.Id).Order().ToArray();
+                    host.Result = JsonSerializer.Serialize(ids);
+                    host.Log($"PID de {processName} : {host.Result}.");
+                }
+                else if (action.ActionId == WaitForProcessAction)
+                {
+                    await Task.WhenAll(processes.Select(process => process.WaitForExitAsync(cancellationToken)));
+                    host.Log($"Fin des instances de {processName} détectées au début de l'attente.");
+                }
+                else
+                {
+                    if (processes.Any(process => process.Id == Environment.ProcessId))
+                        throw new InvalidOperationException("Impossible d'arrêter le processus de l'application elle-même.");
+
+                    var startInfos = action.ActionId == RestartProcessAction
+                        ? processes.Select(ProcessRestartInfo.Capture).ToArray()
+                        : [];
+                    await StopProcessesAsync(processes, TimeSpan.FromSeconds(
+                        int.Parse(action.Value, CultureInfo.InvariantCulture)), cancellationToken);
+                    host.Log($"{processes.Length} instance(s) de {processName} arrêtée(s).");
+                    foreach (var startInfo in startInfos)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using var restarted = Process.Start(startInfo)
+                            ?? throw new InvalidOperationException($"Impossible de redémarrer : {startInfo.FileName}");
+                        host.Log($"Processus redémarré : {startInfo.FileName} (PID {restarted.Id}).");
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                    process.Dispose();
+            }
+            return;
+        }
+
+        using var launchedProcess = Process.Start(CreateStartInfo(action.Target, action.Value))
             ?? throw new InvalidOperationException($"Impossible de lancer le processus : {action.Target}");
         host.Log(string.IsNullOrWhiteSpace(action.Value)
             ? $"Processus lancé : {action.Target}."
             : $"Processus lancé : {action.Target} {action.Value}.");
-        return Task.CompletedTask;
+    }
+
+    private static async Task StopProcessesAsync(Process[] processes, TimeSpan grace, CancellationToken cancellationToken)
+    {
+        foreach (var process in processes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (!process.HasExited)
+                    process.CloseMainWindow();
+            }
+            catch (InvalidOperationException) when (process.HasExited) { }
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(grace);
+        try
+        {
+            await Task.WhenAll(processes.Select(process => process.WaitForExitAsync(timeout.Token)));
+            return;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
+
+        foreach (var process in processes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill();
+            }
+            catch (InvalidOperationException) when (process.HasExited) { }
+        }
+        await Task.WhenAll(processes.Select(process => process.WaitForExitAsync(cancellationToken)));
     }
 
     public Task ResetAsync() => _tasks.StopAsync();
@@ -214,18 +358,45 @@ public sealed class ProcessWatcherModule : IPlugin
 
     private static string? ValidateSettings(string[] values)
     {
-        if (values.Length != 2 || string.IsNullOrWhiteSpace(values[0]) ||
-            values[0].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            values[0].Contains(Path.DirectorySeparatorChar) || values[0].Contains(Path.AltDirectorySeparatorChar) ||
-            string.IsNullOrWhiteSpace(NormalizeProcessName(values[0])))
-            return "Indiquez un nom de processus valide, sans chemin.";
+        if (values.Length != 2)
+            return "La configuration de surveillance de processus est invalide.";
+        var processNameError = ValidateProcessName(values[0]);
+        if (processNameError is not null)
+            return processNameError;
         if (string.IsNullOrWhiteSpace(values[1]) || values[1].Any(char.IsWhiteSpace))
             return "Le préfixe d'événement ne doit pas être vide ni contenir d'espace.";
         return null;
     }
 
-    private static string NormalizeProcessName(string processName) =>
-        processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            ? processName[..^4]
-            : processName;
+    private static string? ValidateProcessName(string? processName)
+    {
+        var name = processName?.Trim() ?? string.Empty;
+        return string.IsNullOrWhiteSpace(name) ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            name.Contains('/') || name.Contains('\\') ||
+            string.IsNullOrWhiteSpace(NormalizeProcessName(name))
+            ? "Indiquez un nom de processus valide, sans chemin."
+            : null;
+    }
+
+    private static string? ValidateGraceSeconds(string? value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds is >= 0 and <= 300
+            ? null
+            : "Indiquez un délai entier entre 0 et 300 secondes.";
+
+    private static string ActionTitle(string actionId) => actionId switch
+    {
+        IsProcessRunningAction => "Vérifier si un processus est actif",
+        StopProcessAction => "Arrêter un processus",
+        RestartProcessAction => "Redémarrer un processus",
+        WaitForProcessAction => "Attendre la fin d'un processus",
+        GetProcessIdsAction => "Obtenir les PID d'un processus",
+        _ => throw new InvalidOperationException($"Action de processus inconnue : {actionId}")
+    };
+
+    private static string NormalizeProcessName(string processName)
+    {
+        var name = processName.Trim();
+        return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+    }
 }
