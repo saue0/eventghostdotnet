@@ -115,8 +115,16 @@ public partial class MainWindow : IMacroExecutionHost
         var plugin = _pluginRuntime.Find(action.PluginId)
             ?? throw new InvalidOperationException($"Plugin introuvable : {action.PluginId}");
         EnsurePluginActionEnabled(plugin, action);
-        await plugin.ExecuteActionAsync(ResolvePluginAction(plugin, action),
-            new PluginHost(this, context), cancellationToken);
+        var scope = new PluginActionScope();
+        try
+        {
+            await plugin.ExecuteActionAsync(ResolvePluginAction(plugin, action),
+                new PluginHost(this, context, actionScope: scope), cancellationToken);
+        }
+        finally
+        {
+            await scope.EndAsync();
+        }
     }
 
     void IMacroExecutionHost.ApplySystemActionResult(SystemActionResult result) =>

@@ -8,7 +8,7 @@ public partial class MainWindow
     private Task ExecuteStartupActionsAsync() =>
         StartupActions.Count == 0
             ? Task.CompletedTask
-            : ExecuteMacroInSessionAsync(_startupMacro, _sessionCancellation.Token);
+            : QueueMacroInSessionAsync(_startupMacro, _sessionCancellation.Token);
 
     internal async void AddStartupAction_Click(object sender, RoutedEventArgs e)
     {

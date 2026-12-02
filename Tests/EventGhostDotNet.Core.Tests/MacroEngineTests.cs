@@ -7,6 +7,113 @@ namespace EventGhostDotNet.Core.Tests;
 public sealed class MacroEngineTests
 {
     [Fact]
+    public async Task File_execute_evenements_et_demandes_manuelles_dans_l_ordre()
+    {
+        var host = new FakeHost();
+        var queue = new MacroExecutionQueue();
+        var engine = new MacroEngine(host);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.PowerShellHandler = (_, _) => release.Task;
+        var first = host.AddMacro("Premier événement");
+        first.Actions.Add(Action(MacroActionKind.Log, "début {{$eg.event.name}}"));
+        first.Actions.Add(Action(MacroActionKind.PowerShell));
+        first.Actions.Add(Action(MacroActionKind.Log, "fin premier"));
+        var secondMatch = host.AddMacro("Autre macro du premier événement");
+        secondMatch.Actions.Add(Action(MacroActionKind.Log, "deuxième correspondance"));
+        var manual = host.AddMacro("Manuelle");
+        manual.Actions.Add(Action(MacroActionKind.Log, "manuelle"));
+        var next = host.AddMacro("Événement suivant");
+        next.Actions.Add(Action(MacroActionKind.Log, "suivant {{$eg.event.name}}"));
+
+        var firstRequest = queue.EnqueueAsync(async () =>
+        {
+            var trigger = new TriggerEvent("A", "payload", "source");
+            await engine.ExecuteAsync(first, CancellationToken.None, triggerEvent: trigger);
+            await engine.ExecuteAsync(secondMatch, CancellationToken.None, triggerEvent: trigger);
+        }, CancellationToken.None);
+        var manualRequest = queue.EnqueueAsync(() => engine.ExecuteAsync(manual, CancellationToken.None),
+            CancellationToken.None);
+        var nextRequest = queue.EnqueueAsync(
+            () => engine.ExecuteAsync(next, CancellationToken.None, triggerEvent: new TriggerEvent("B", null, null)),
+            CancellationToken.None);
+
+        Assert.Equal(["début A"], host.ActionLogs);
+        release.SetResult();
+        await Task.WhenAll(firstRequest, manualRequest, nextRequest).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(
+            ["début A", "fin premier", "deuxième correspondance", "manuelle", "suivant B"], host.ActionLogs);
+    }
+
+    [Fact]
+    public async Task File_ignore_les_demandes_annulees_sans_laisser_passer_les_suivantes()
+    {
+        var queue = new MacroExecutionQueue();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new List<string>();
+        using var session = new CancellationTokenSource();
+        var first = queue.EnqueueAsync(async () => { order.Add("début"); await release.Task; order.Add("fin"); },
+            CancellationToken.None);
+        var cancelled = queue.EnqueueAsync(() => { order.Add("annulé"); return Task.CompletedTask; }, session.Token);
+        var next = queue.EnqueueAsync(() => { order.Add("suivant"); return Task.CompletedTask; }, CancellationToken.None);
+        session.Cancel();
+        Assert.Equal(["début"], order);
+        release.SetResult();
+        await Task.WhenAll(first, cancelled, next).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["début", "fin", "suivant"], order);
+    }
+
+    [Fact]
+    public async Task Evenement_emis_par_une_macro_attend_les_demandes_deja_en_file()
+    {
+        var host = new FakeHost();
+        var queue = new MacroExecutionQueue();
+        var engine = new MacroEngine(host);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.PowerShellHandler = (_, _) => release.Task;
+        var parent = host.AddMacro("Parent");
+        parent.Actions.Add(Action(MacroActionKind.PowerShell));
+        parent.Actions.Add(new MacroAction { Kind = MacroActionKind.RaiseEvent, Target = "Enfant" });
+        parent.Actions.Add(Action(MacroActionKind.Log, "fin parent"));
+        var manual = host.AddMacro("Manuelle");
+        manual.Actions.Add(Action(MacroActionKind.Log, "manuelle"));
+        var child = host.AddMacro("Enfant");
+        child.Actions.Add(Action(MacroActionKind.Log, "événement {{$eg.event.name}}"));
+        Task? childRequest = null;
+        host.EventRaised = (name, payload, source) =>
+            childRequest = queue.EnqueueAsync(
+                () => engine.ExecuteAsync(child, CancellationToken.None,
+                    triggerEvent: new TriggerEvent(name, payload, source)), CancellationToken.None);
+
+        var first = queue.EnqueueAsync(() => engine.ExecuteAsync(parent, CancellationToken.None),
+            CancellationToken.None);
+        var second = queue.EnqueueAsync(() => engine.ExecuteAsync(manual, CancellationToken.None),
+            CancellationToken.None);
+        release.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.NotNull(childRequest);
+        await childRequest.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["fin parent", "manuelle", "événement Enfant"], host.ActionLogs);
+    }
+
+    [Fact]
+    public async Task File_continue_apres_une_erreur()
+    {
+        var queue = new MacroExecutionQueue();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = queue.EnqueueAsync(async () =>
+        {
+            await release.Task;
+            throw new InvalidOperationException("échec");
+        }, CancellationToken.None);
+        var completed = false;
+        var second = queue.EnqueueAsync(() => { completed = true; return Task.CompletedTask; }, CancellationToken.None);
+        release.SetResult();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => first);
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(completed);
+    }
+
+    [Fact]
     public async Task Execute_les_actions_dans_l_ordre_et_propage_le_resultat()
     {
         var host = new FakeHost();
@@ -387,6 +494,8 @@ public sealed class MacroEngineTests
         public int PowerShellRuns { get; private set; }
         public int PluginRuns { get; private set; }
         public int StartupRestarts { get; private set; }
+        public Func<MacroExecutionContext, CancellationToken, Task>? PowerShellHandler { get; set; }
+        public Action<string, string?, string?>? EventRaised { get; set; }
 
         public MacroDefinition AddMacro(string name)
         {
@@ -412,7 +521,7 @@ public sealed class MacroEngineTests
             CancellationToken sessionToken, object? initialResult, TriggerEvent? triggerEvent, int? logIndentLevel) =>
             new(sessionToken, initialResult, triggerEvent, logIndentLevel,
                 (message, level, indent) => Log(message, level, MacroLogCategory.Action, indent ?? 1),
-                (_, _, _) => { });
+                (name, payload, source) => EventRaised?.Invoke(name, payload, source));
 
         public void ShowMessage(string title, string message) => Messages.Add((title, message));
 
@@ -430,7 +539,7 @@ public sealed class MacroEngineTests
         {
             PowerShellRuns++;
             context.Result = "powershell";
-            return Task.CompletedTask;
+            return PowerShellHandler?.Invoke(context, cancellationToken) ?? Task.CompletedTask;
         }
 
         public Task RunPluginActionAsync(

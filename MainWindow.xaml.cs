@@ -188,7 +188,22 @@ public partial class MainWindow : Window
                 new Action(() => _ = DispatchEventAsync(name, payload, sessionToken, sourceId))));
     }
 
-    private sealed class PluginHost(MainWindow window, MacroExecutionContext context, string? sourceId = null) : IPluginHost
+    private sealed class PluginActionScope
+    {
+        private readonly MacroExecutionQueue _nested = new();
+        public bool IsActive { get; private set; } = true;
+        public Task EnqueueAsync(Func<Task> execute, CancellationToken cancellationToken) =>
+            _nested.EnqueueAsync(execute, cancellationToken);
+        public Task EndAsync()
+        {
+            IsActive = false;
+            return _nested.WhenIdleAsync();
+        }
+    }
+
+    private sealed class PluginHost(
+        MainWindow window, MacroExecutionContext context, string? sourceId = null,
+        PluginActionScope? actionScope = null) : IPluginHost
     {
         public IPluginUserInterface UserInterface { get; } = new PluginUserInterface(window);
         public IIdleTimeProvider IdleTime => window._platform.IdleTime;
@@ -220,12 +235,21 @@ public partial class MainWindow : Window
                 cancellationToken.ThrowIfCancellationRequested();
                 using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                     cancellationToken, context.CancellationToken);
-                var macro = window.Macros.FirstOrDefault(item => item.Id == macroId)
-                    ?? throw new InvalidOperationException($"Macro introuvable : {macroId}.");
-                if (!macro.IsEnabled)
-                    throw new InvalidOperationException($"La macro « {macro.Name} » est désactivée.");
-                await window.ExecuteMacroInSessionAsync(macro, linkedCancellation.Token,
-                    logIndentLevel: context.LogIndentLevel ?? 0, actionContextToken: cancellationToken);
+                async Task ExecuteAsync()
+                {
+                    linkedCancellation.Token.ThrowIfCancellationRequested();
+                    var macro = window.Macros.FirstOrDefault(item => item.Id == macroId)
+                        ?? throw new InvalidOperationException($"Macro introuvable : {macroId}.");
+                    if (!macro.IsEnabled)
+                        throw new InvalidOperationException($"La macro « {macro.Name} » est désactivée.");
+                    await window.ExecuteMacroInSessionAsync(macro, linkedCancellation.Token,
+                        logIndentLevel: context.LogIndentLevel ?? 0, actionContextToken: cancellationToken);
+                }
+
+                if (actionScope?.IsActive == true)
+                    await actionScope.EnqueueAsync(ExecuteAsync, linkedCancellation.Token);
+                else
+                    await window._macroExecutionQueue.EnqueueAsync(ExecuteAsync, linkedCancellation.Token);
             }).Task.Unwrap();
         }
         public void Log(string message) => context.Log(message);
@@ -263,6 +287,7 @@ public partial class MainWindow : Window
     private readonly ConditionalWeakTable<ItemsControl, object> _treeConnectorParents = new();
     private ICollectionView? _logView;
     private readonly HashSet<Task> _activeMacroExecutions = [];
+    private readonly MacroExecutionQueue _macroExecutionQueue = new();
     private CancellationTokenSource _sessionCancellation = new();
     private string _cleanConfiguration = string.Empty;
     private MacroDefinition? _selectedMacro;

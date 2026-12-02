@@ -159,26 +159,26 @@ public partial class MainWindow
         switch (ConfigurationTree.SelectedItem)
         {
             case MacroDefinition macro:
-                PostLog($"Exécution manuelle de la macro « {macro.Name} ».");
-                await ExecuteMacroInSessionAsync(macro, _sessionCancellation.Token,
-                    logIndentLevel: manualExecutionIndentLevel);
+                await QueueMacroInSessionAsync(macro, _sessionCancellation.Token,
+                    logIndentLevel: manualExecutionIndentLevel,
+                    onStart: () => PostLog($"Exécution manuelle de la macro « {macro.Name} »."));
                 break;
             case MacroEvent macroEvent:
-                PostLog($"Exécution manuelle de la macro « {macroEvent.Macro.Name} » " +
-                         $"(événement « {macroEvent.Name} »).");
-                await ExecuteMacroInSessionAsync(macroEvent.Macro, _sessionCancellation.Token,
-                    logIndentLevel: manualExecutionIndentLevel);
+                await QueueMacroInSessionAsync(macroEvent.Macro, _sessionCancellation.Token,
+                    logIndentLevel: manualExecutionIndentLevel,
+                    onStart: () => PostLog($"Exécution manuelle de la macro « {macroEvent.Macro.Name} » " +
+                                           $"(événement « {macroEvent.Name} »)."));
                 break;
             case MacroAction action:
                 var ownerMacro = Macros.FirstOrDefault(macro => macro.Actions.Contains(action)) ??
                                  (StartupActions.Contains(action) ? _startupMacro : null);
                 if (ownerMacro is not null)
                 {
-                    PostLog($"Exécution manuelle de l'action « {action.DisplayName} » " +
-                             $"de la macro « {ownerMacro.Name} ».");
                     // Le moteur place déjà l'entrée et les messages d'une action seule au premier
                     // niveau : ils restent ainsi directement sous la ligne d'exécution manuelle.
-                    await ExecuteMacroInSessionAsync(ownerMacro, _sessionCancellation.Token, action.Id);
+                    await QueueMacroInSessionAsync(ownerMacro, _sessionCancellation.Token, action.Id,
+                        onStart: () => PostLog($"Exécution manuelle de l'action « {action.DisplayName} » " +
+                                               $"de la macro « {ownerMacro.Name} »."));
                 }
                 break;
         }
@@ -230,6 +230,16 @@ public partial class MainWindow
             RemoveMacro_Click(sender, e);
         }
     }
+
+    private Task QueueMacroInSessionAsync(
+        MacroDefinition macro, CancellationToken cancellationToken, Guid? onlyActionId = null,
+        int logIndentLevel = 0, Action? onStart = null) =>
+        _macroExecutionQueue.EnqueueAsync(() =>
+        {
+            onStart?.Invoke();
+            return ExecuteMacroInSessionAsync(macro, cancellationToken, onlyActionId,
+                logIndentLevel: logIndentLevel);
+        }, cancellationToken);
 
     private async Task ExecuteMacroInSessionAsync(
         MacroDefinition macro, CancellationToken cancellationToken, Guid? onlyActionId = null,

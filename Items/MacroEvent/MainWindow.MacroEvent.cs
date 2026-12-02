@@ -9,9 +9,6 @@ namespace EventGhostDotNet;
 
 public partial class MainWindow
 {
-    private readonly Dictionary<(string SourceId, string EventName), Task> _sourceEventTails = [];
-    private readonly object _sourceEventLock = new();
-
     private async void SimulateEvent_Click(object sender, RoutedEventArgs e)
     {
         var eventName = PromptForText("Déclencher un événement", "Nom exact de l'événement :", "Demo.Start");
@@ -21,82 +18,52 @@ public partial class MainWindow
         await DispatchEventAsync(eventName.Trim(), null);
     }
 
-    private async Task DispatchEventAsync(
+    private Task DispatchEventAsync(
         string eventName,
         string? payload,
         CancellationToken? sessionToken = null,
         string? sourceId = null)
     {
         var cancellationToken = sessionToken ?? _sessionCancellation.Token;
-        if (cancellationToken.IsCancellationRequested)
-            return;
+        return _macroExecutionQueue.EnqueueAsync(
+            () => DispatchEventCoreAsync(eventName, payload, cancellationToken, sourceId), cancellationToken);
+    }
 
-        // Chain events of the same kind from one source so scripts observe them in arrival order.
-        var key = (SourceId: sourceId ?? string.Empty, EventName: eventName.ToUpperInvariant());
-        Task? previous = null;
-        TaskCompletionSource? completed = null;
-        if (!string.IsNullOrEmpty(sourceId))
+    private async Task DispatchEventCoreAsync(
+        string eventName, string? payload, CancellationToken cancellationToken, string? sourceId)
+    {
+        if (string.Equals(eventName, SystemShowEventName, StringComparison.OrdinalIgnoreCase))
         {
-            lock (_sourceEventLock)
-            {
-                _sourceEventTails.TryGetValue(key, out previous);
-                completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _sourceEventTails[key] = completed.Task;
-            }
+            ShowMainWindow();
+        }
+        else if (string.Equals(eventName, SystemHideEventName, StringComparison.OrdinalIgnoreCase))
+        {
+            Hide();
         }
 
-        try
+        var exitAfterEvent = string.Equals(eventName, SystemExitEventName, StringComparison.OrdinalIgnoreCase);
+        var matchingMacros = Macros
+            .Where(macro => CanTriggerFromEvent(macro, eventName))
+            .ToList();
+        var detail = string.IsNullOrWhiteSpace(payload) ? string.Empty : $" — {payload}";
+        // Chaque événement est une racine du journal, même lorsqu'il est émis depuis une action :
+        // sa ligne et la macro qu'il déclenche repartent au niveau zéro.
+        WriteLog($"Événement reçu : {eventName}{detail} — {matchingMacros.Count} macro(s) correspondante(s).",
+            eventName, payload: payload, sourceId: sourceId);
+        foreach (var macro in matchingMacros)
         {
-            if (previous is not null)
-                await previous;
             if (cancellationToken.IsCancellationRequested)
                 return;
-
-            if (string.Equals(eventName, SystemShowEventName, StringComparison.OrdinalIgnoreCase))
-            {
-                ShowMainWindow();
-            }
-            else if (string.Equals(eventName, SystemHideEventName, StringComparison.OrdinalIgnoreCase))
-            {
-                Hide();
-            }
-
-            var exitAfterEvent = string.Equals(eventName, SystemExitEventName, StringComparison.OrdinalIgnoreCase);
-            var matchingMacros = Macros
-                .Where(macro => CanTriggerFromEvent(macro, eventName))
-                .ToList();
-            var detail = string.IsNullOrWhiteSpace(payload) ? string.Empty : $" — {payload}";
-            // Chaque événement est une racine du journal, même lorsqu'il est émis depuis une action :
-            // sa ligne et la macro qu'il déclenche repartent au niveau zéro.
-            WriteLog($"Événement reçu : {eventName}{detail} — {matchingMacros.Count} macro(s) correspondante(s).",
-                eventName, payload: payload, sourceId: sourceId);
-            foreach (var macro in matchingMacros)
-            {
-                if (cancellationToken.IsCancellationRequested)
-                    return;
-                if (!CanTriggerFromEvent(macro, eventName))
-                    continue;
-                ExpandMacroForEvent(macro);
-                await ExecuteMacroInSessionAsync(macro, cancellationToken,
-                    triggerEvent: new TriggerEvent(eventName, payload, sourceId),
-                    logIndentLevel: 1);
-            }
-            if (exitAfterEvent && !cancellationToken.IsCancellationRequested)
-            {
-                RequestExit();
-            }
+            if (!CanTriggerFromEvent(macro, eventName))
+                continue;
+            ExpandMacroForEvent(macro);
+            await ExecuteMacroInSessionAsync(macro, cancellationToken,
+                triggerEvent: new TriggerEvent(eventName, payload, sourceId),
+                logIndentLevel: 1);
         }
-        finally
+        if (exitAfterEvent && !cancellationToken.IsCancellationRequested)
         {
-            if (completed is not null)
-            {
-                lock (_sourceEventLock)
-                {
-                    completed.TrySetResult();
-                    if (_sourceEventTails.TryGetValue(key, out var tail) && ReferenceEquals(tail, completed.Task))
-                        _sourceEventTails.Remove(key);
-                }
-            }
+            RequestExit();
         }
     }
 
