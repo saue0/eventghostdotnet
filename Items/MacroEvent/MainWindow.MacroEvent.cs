@@ -25,6 +25,18 @@ public partial class MainWindow
         string? sourceId = null)
     {
         var cancellationToken = sessionToken ?? _sessionCancellation.Token;
+        // L'affichage de la fenêtre et la sortie ne doivent pas attendre une macro longue :
+        // ils s'appliquent tout de suite, les autres événements passent par la file.
+        if (string.Equals(eventName, SystemExitEventName, StringComparison.OrdinalIgnoreCase))
+            return DispatchEventCoreAsync(eventName, payload, cancellationToken, sourceId);
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            if (string.Equals(eventName, SystemShowEventName, StringComparison.OrdinalIgnoreCase))
+                ShowMainWindow();
+            else if (string.Equals(eventName, SystemHideEventName, StringComparison.OrdinalIgnoreCase))
+                Hide();
+        }
+
         return _macroExecutionQueue.EnqueueAsync(
             () => DispatchEventCoreAsync(eventName, payload, cancellationToken, sourceId), cancellationToken);
     }
@@ -32,15 +44,6 @@ public partial class MainWindow
     private async Task DispatchEventCoreAsync(
         string eventName, string? payload, CancellationToken cancellationToken, string? sourceId)
     {
-        if (string.Equals(eventName, SystemShowEventName, StringComparison.OrdinalIgnoreCase))
-        {
-            ShowMainWindow();
-        }
-        else if (string.Equals(eventName, SystemHideEventName, StringComparison.OrdinalIgnoreCase))
-        {
-            Hide();
-        }
-
         var exitAfterEvent = string.Equals(eventName, SystemExitEventName, StringComparison.OrdinalIgnoreCase);
         var matchingMacros = Macros
             .Where(macro => CanTriggerFromEvent(macro, eventName))

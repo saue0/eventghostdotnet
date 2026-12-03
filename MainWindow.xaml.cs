@@ -287,7 +287,8 @@ public partial class MainWindow : Window
     private readonly ConditionalWeakTable<ItemsControl, object> _treeConnectorParents = new();
     private ICollectionView? _logView;
     private readonly HashSet<Task> _activeMacroExecutions = [];
-    private readonly MacroExecutionQueue _macroExecutionQueue = new();
+    private static readonly TimeSpan LongMacroDetachDelay = TimeSpan.FromSeconds(5);
+    private readonly MacroExecutionQueue _macroExecutionQueue;
     private CancellationTokenSource _sessionCancellation = new();
     private string _cleanConfiguration = string.Empty;
     private MacroDefinition? _selectedMacro;
@@ -349,6 +350,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         _startMinimizedFromCommandLine = startMinimizedFromCommandLine;
         _macroEngine = new MacroEngine(this);
+        _macroExecutionQueue = new MacroExecutionQueue(LongMacroDetachDelay, () => PostLog(
+            $"Une macro dépasse {LongMacroDetachDelay.TotalSeconds:0} s : elle continue en arrière-plan " +
+            "sans retenir les événements suivants."));
         _configurationStore = new ConfigurationStore(_configurationPath, JsonOptions);
         _logView = CollectionViewSource.GetDefaultView(_logEntries);
         _logView.Filter = item => item is EventLogEntry entry && ShouldShowLogEntry(entry);

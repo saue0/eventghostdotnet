@@ -45,6 +45,25 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task File_libere_les_suivantes_quand_une_demande_depasse_le_delai()
+    {
+        var detached = 0;
+        var queue = new MacroExecutionQueue(TimeSpan.FromMilliseconds(50), () => detached++);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new List<string>();
+        var slow = queue.EnqueueAsync(async () => { order.Add("lente"); await release.Task; order.Add("lente finie"); },
+            CancellationToken.None);
+        var next = queue.EnqueueAsync(() => { order.Add("suivant"); return Task.CompletedTask; }, CancellationToken.None);
+
+        await next.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(["lente", "suivant"], order);
+        Assert.False(slow.IsCompleted);
+        release.SetResult();
+        await slow.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, detached);
+    }
+
+    [Fact]
     public async Task File_ignore_les_demandes_annulees_sans_laisser_passer_les_suivantes()
     {
         var queue = new MacroExecutionQueue();
