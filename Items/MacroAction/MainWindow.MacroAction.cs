@@ -121,6 +121,8 @@ public partial class MainWindow
     {
         if (kind == MacroActionKind.RaiseEvent)
             return PromptForRaiseEventAction(existing);
+        if (kind == MacroActionKind.CopyVariable)
+            return PromptForCopyVariableAction(existing);
         if (kind == MacroActionKind.Log)
             return PromptForLogAction(existing);
         if (kind == MacroActionKind.PowerShell)
@@ -432,6 +434,75 @@ public partial class MainWindow
             Target = existing?.Target ?? string.Empty,
             LogLevel = selected.Level == LogLevel.Information ? null : selected.Level
         };
+    }
+
+    private MacroAction? PromptForCopyVariableAction(MacroAction? existing)
+    {
+        var dialog = new Window
+        {
+            Title = existing is null ? "Copier vers une variable" : "Modifier la copie de variable",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+            Padding = new Thickness(16)
+        };
+        var panel = new StackPanel { Width = 440 };
+        panel.Children.Add(new TextBlock { Text = "Valeur source :", Margin = new Thickness(0, 0, 0, 5) });
+        var sourceKind = new ComboBox
+        {
+            ItemsSource = new[] { "Résultat de l'action précédente", "Variable de session" },
+            SelectedIndex = string.IsNullOrEmpty(existing?.Value) ? 0 : 1,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        panel.Children.Add(sourceKind);
+        panel.Children.Add(new TextBlock { Text = "Nom de la variable source :", Margin = new Thickness(0, 0, 0, 5) });
+        var source = new TextBox
+        {
+            Text = existing?.Value ?? string.Empty,
+            IsEnabled = sourceKind.SelectedIndex == 1,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        sourceKind.SelectionChanged += (_, _) => source.IsEnabled = sourceKind.SelectedIndex == 1;
+        panel.Children.Add(source);
+        panel.Children.Add(new TextBlock { Text = "Nom de la variable de destination :", Margin = new Thickness(0, 0, 0, 5) });
+        var destination = new TextBox
+        {
+            Text = existing?.Target ?? string.Empty,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        panel.Children.Add(destination);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Les noms distinguent les majuscules. La destination est remplacée si elle existe.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
+        var save = new Button { Content = "Enregistrer", IsDefault = true };
+        save.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(destination.Text) ||
+                (sourceKind.SelectedIndex == 1 && string.IsNullOrWhiteSpace(source.Text)))
+            {
+                MessageBox.Show(dialog, "Saisissez les noms de variables requis.", "Nom requis",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            dialog.DialogResult = true;
+        };
+        buttons.Children.Add(save);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+        return dialog.ShowDialog() == true
+            ? new MacroAction
+            {
+                Kind = MacroActionKind.CopyVariable,
+                Value = sourceKind.SelectedIndex == 0 ? string.Empty : source.Text,
+                Target = destination.Text
+            }
+            : null;
     }
 
     private MacroAction? PromptForRaiseEventAction(MacroAction? existing)
@@ -1422,14 +1493,36 @@ public partial class MainWindow
         var resultMarker = $"{markerPrefix}RESULT:";
         var requestMarker = $"{markerPrefix}REQUEST:";
         var triggerEvent = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(context.Event)));
-        var initialResult = context.Result switch
+        var result = context.Result;
+        string initialResult;
+        if (result is string initialValue)
         {
-            string initialValue =>
-                $"[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{EncodeBase64(initialValue)}'))",
-            JsonElement initialJson =>
-                $"(ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{EncodeBase64(initialJson.GetRawText())}'))))",
-            _ => "$null"
-        };
+            initialResult =
+                $"[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{EncodeBase64(initialValue)}'))";
+        }
+        else if (result is null)
+        {
+            initialResult = "$null";
+        }
+        else
+        {
+            string resultJson;
+            try
+            {
+                resultJson = JsonSerializer.Serialize(result);
+            }
+            catch (NotSupportedException exception)
+            {
+                throw new InvalidOperationException("Le résultat précédent ne peut pas être transmis à PowerShell.", exception);
+            }
+            var encodedResult = EncodeBase64(resultJson);
+            initialResult =
+                "$(" +
+                $"$__egInitialResultJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encodedResult}')); " +
+                "if ($PSVersionTable.PSVersion.Major -ge 7) { ConvertFrom-Json -InputObject $__egInitialResultJson -NoEnumerate -ErrorAction Stop } " +
+                "else { $__egInitialResult = ConvertFrom-Json -InputObject $__egInitialResultJson -ErrorAction Stop; " +
+                "if ($__egInitialResult -is [array]) { ,@($__egInitialResult) } else { $__egInitialResult } })";
+        }
         var wrappedScript = $$"""
             $__egEventJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{triggerEvent}}'))
             $eg = [pscustomobject]@{ Result = {{initialResult}}; Event = (ConvertFrom-Json -InputObject $__egEventJson) }
@@ -1481,6 +1574,60 @@ public partial class MainWindow
                 param([string]$Name)
                 return $this.InvokeHost('Remove', $Name, $null)
             }
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+            using System;
+            using System.Dynamic;
+
+            public sealed class EventGhostSessionVariables : DynamicObject
+            {
+                private readonly Func<string, object> get;
+                private readonly Action<string, object> set;
+
+                public EventGhostSessionVariables(Func<string, object> get, Action<string, object> set)
+                {
+                    this.get = get;
+                    this.set = set;
+                }
+
+                public override bool TryGetMember(GetMemberBinder binder, out object result)
+                {
+                    result = get(binder.Name);
+                    return true;
+                }
+
+                public override bool TrySetMember(SetMemberBinder binder, object value)
+                {
+                    set(binder.Name, value);
+                    return true;
+                }
+
+                public override bool TryGetIndex(GetIndexBinder binder, object[] indexes, out object result)
+                {
+                    if (indexes.Length == 1 && indexes[0] is string)
+                    {
+                        result = get((string)indexes[0]);
+                        return true;
+                    }
+                    result = null;
+                    return false;
+                }
+
+                public override bool TrySetIndex(SetIndexBinder binder, object[] indexes, object value)
+                {
+                    if (indexes.Length == 1 && indexes[0] is string)
+                    {
+                        set((string)indexes[0], value);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            '@
+            $__egVariableGet = { param($Name) return ,($eg.GetVariable($Name)) }.GetNewClosure()
+            $__egVariableSet = { param($Name, $Value) $eg.SetVariable($Name, $Value) }.GetNewClosure()
+            $eg | Add-Member -MemberType NoteProperty -Name Variable -Value (
+                [EventGhostSessionVariables]::new(
+                    [Func[string, object]]$__egVariableGet, [Action[string, object]]$__egVariableSet))
             $eg | Add-Member -MemberType ScriptMethod -Name Notify -Value {
                 param([string]$Title, [string]$Message, [AllowNull()][object]$Key = $null)
                 if ($null -ne $Key -and $Key -isnot [string]) {
@@ -1581,7 +1728,7 @@ public partial class MainWindow
                 ? Array.Empty<string>()
                 : errors.Split([Environment.NewLine], StringSplitOptions.RemoveEmptyEntries);
             foreach (var line in errorLines)
-                context.Log($"PowerShell stderr : {line}");
+                context.Log($"PowerShell stderr : {line}", LogLevel.Warning);
             if (process.ExitCode != 0)
                 throw new InvalidOperationException(errorLines.Length == 0
                     ? $"PowerShell s'est terminé avec le code {process.ExitCode}."
@@ -1692,6 +1839,7 @@ public partial class MainWindow
             new(MacroActionKind.Stop, "Arrêter la macro"),
             new(MacroActionKind.OpenUrl, "Ouvrir une URL"),
             new(MacroActionKind.PowerShell, "Script PowerShell"),
+            new(MacroActionKind.CopyVariable, "Copier vers une variable"),
             new(MacroActionKind.ActivateItem, "Activer un élément"),
             new(MacroActionKind.DeactivateItem, "Désactiver un élément"),
             new(MacroActionKind.Jump, "Jump"),

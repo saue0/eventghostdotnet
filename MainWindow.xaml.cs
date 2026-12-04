@@ -1589,7 +1589,8 @@ public partial class MainWindow : Window
                 MacroActionKind.OpenUrl or MacroActionKind.PowerShell or MacroActionKind.Plugin or
                 MacroActionKind.EnableMacro or MacroActionKind.DisableMacro or MacroActionKind.EnableAction or MacroActionKind.DisableAction or
                 MacroActionKind.ActivateItem or MacroActionKind.DeactivateItem or
-                MacroActionKind.Jump or MacroActionKind.If or MacroActionKind.IfJump or MacroActionKind.RaiseEvent))
+                MacroActionKind.Jump or MacroActionKind.If or MacroActionKind.IfJump or MacroActionKind.RaiseEvent or
+                MacroActionKind.CopyVariable))
             {
                 var match = _pluginRuntime.FindLegacy(action.Kind.ToString());
                 if (match is not null)

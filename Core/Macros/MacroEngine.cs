@@ -142,6 +142,10 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                     case MacroActionKind.Plugin:
                         await host.RunPluginActionAsync(action, actionContext, cancellationToken);
                         break;
+                    case MacroActionKind.CopyVariable:
+                        host.CopySessionVariable(action.Value, action.Target, previousActionResult);
+                        actionContext.Log($"Valeur copiée dans la variable « {action.Target} ».");
+                        break;
                     case MacroActionKind.EnableMacro:
                     case MacroActionKind.DisableMacro:
                     case MacroActionKind.EnableAction:

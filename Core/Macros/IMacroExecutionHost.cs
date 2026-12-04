@@ -40,6 +40,8 @@ public interface IMacroExecutionHost
 
     Task RunPluginActionAsync(MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken);
 
+    void CopySessionVariable(string source, string destination, object? previousResult);
+
     /// <summary>Met à jour la référence de configuration non modifiée après une action système.</summary>
     void ApplySystemActionResult(SystemActionResult result);
 

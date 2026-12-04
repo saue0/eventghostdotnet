@@ -127,6 +127,12 @@ public partial class MainWindow : IMacroExecutionHost
         }
     }
 
+    void IMacroExecutionHost.CopySessionVariable(string source, string destination, object? previousResult)
+    {
+        lock (_scriptVariablesLock)
+            SessionVariableCopy.Copy(_scriptVariables, source, destination, previousResult);
+    }
+
     void IMacroExecutionHost.ApplySystemActionResult(SystemActionResult result) =>
         _cleanConfiguration = AcceptRuntimeStateChange(_cleanConfiguration, result);
 

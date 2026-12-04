@@ -56,7 +56,12 @@ public sealed class MacroExecutionContext : IActionContext
         _log(message, level, LogIndentLevel);
     }
 
-    public void RaiseEvent(string name, string? payload) => RaiseEventFromSource(name, payload, null);
+    public void RaiseEvent(string name, string? payload)
+    {
+        var detail = string.IsNullOrWhiteSpace(payload) ? string.Empty : $" — {payload}";
+        Log($"Événement déclenché : {name}{detail}");
+        RaiseEventFromSource(name, payload, null);
+    }
 
     public void RaiseEventFromSource(string name, string? payload, string? sourceId) =>
         _raiseEvent(name, payload, sourceId);

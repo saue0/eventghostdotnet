@@ -1,3 +1,4 @@
+using System.Text.Json;
 using EventGhostDotNet.Core.Macros;
 using EventGhostDotNet.PluginContracts;
 using Xunit;
@@ -111,7 +112,48 @@ public sealed class MacroEngineTests
         await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.NotNull(childRequest);
         await childRequest.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(["fin parent", "manuelle", "événement Enfant"], host.ActionLogs);
+        Assert.Equal(["Événement déclenché : Enfant", "fin parent", "manuelle", "événement Enfant"], host.ActionLogs);
+    }
+
+    [Theory]
+    [InlineData(false, "contenu", "Événement déclenché : Exemple.Termine — contenu")]
+    [InlineData(false, "", "Événement déclenché : Exemple.Termine")]
+    [InlineData(true, "contenu", "Événement déclenché : Exemple.Termine — contenu")]
+    [InlineData(true, null, "Événement déclenché : Exemple.Termine")]
+    public async Task Evenement_declenche_par_action_ou_script_est_journalise(
+        bool powerShell, string? payload, string expectedLog)
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Émission");
+        var events = new List<(string Name, string? Payload, string? Source)>();
+        host.EventRaised = (name, value, source) => events.Add((name, value, source));
+        if (powerShell)
+        {
+            macro.Actions.Add(Action(MacroActionKind.PowerShell));
+            host.PowerShellHandler = (context, _) =>
+            {
+                context.RaiseEvent("Exemple.Termine", payload);
+                return Task.CompletedTask;
+            };
+        }
+        else
+        {
+            macro.Actions.Add(new MacroAction
+            {
+                Kind = MacroActionKind.RaiseEvent,
+                Target = "Exemple.Termine",
+                Value = payload ?? string.Empty
+            });
+        }
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None, logIndentLevel: 2);
+
+        var log = Assert.Single(host.Logs, entry => entry.Message == expectedLog);
+        Assert.Equal(LogLevel.Information, log.Level);
+        Assert.Equal(MacroLogCategory.Action, log.Category);
+        Assert.Equal(3, log.IndentLevel);
+        Assert.Equal(("Exemple.Termine", string.IsNullOrEmpty(payload) ? null : payload, null),
+            Assert.Single(events));
     }
 
     [Fact]
@@ -443,6 +485,73 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task Copie_resultat_structure_et_variable_sans_perdre_le_resultat_precedent()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Copie");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin });
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.CopyVariable, Target = "Reponse" });
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.CopyVariable, Value = "Reponse", Target = "Copie" });
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin });
+        var calls = 0;
+        host.PluginInitialResult = (previousResult, context) =>
+        {
+            if (calls++ == 0)
+                context.Result = JsonSerializer.SerializeToElement(new { result = "ok", valeurs = new[] { 1, 2 } });
+            else
+            {
+                var result = Assert.IsType<JsonElement>(previousResult);
+                Assert.Equal("ok", result.GetProperty("result").GetString());
+                context.Result = "autre résultat";
+            }
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("ok", host.Variables["Reponse"].GetProperty("result").GetString());
+        Assert.Equal(2, host.Variables["Copie"].GetProperty("valeurs")[1].GetInt32());
+        Assert.Equal(2, calls);
+        Assert.Empty(host.Warnings);
+        Assert.DoesNotContain(host.Logs, log => log.Level == LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task Copie_variable_absente_signale_une_erreur_sans_remplacer_la_destination()
+    {
+        var host = new FakeHost();
+        host.Variables["Destination"] = JsonSerializer.SerializeToElement("conservé");
+        var macro = host.AddMacro("Copie");
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.CopyVariable, Value = "absente", Target = "Destination"
+        });
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("conservé", host.Variables["Destination"].GetString());
+        Assert.Contains(host.Logs, log => log.Level == LogLevel.Error && log.Message.Contains("n'existe pas"));
+    }
+
+    [Fact]
+    public void Copie_conserve_null_et_distingue_la_casse_des_noms()
+    {
+        var variables = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        {
+            ["Valeur"] = JsonSerializer.SerializeToElement(42),
+            ["valeur"] = JsonSerializer.SerializeToElement("texte")
+        };
+
+        SessionVariableCopy.Copy(variables, "", "Vide", null);
+        SessionVariableCopy.Copy(variables, "valeur", "Valeur", null);
+
+        Assert.Equal(JsonValueKind.Null, variables["Vide"].ValueKind);
+        Assert.Equal("texte", variables["Valeur"].GetString());
+        Assert.Throws<InvalidOperationException>(() => SessionVariableCopy.Copy(variables, "VALEUR", "X", null));
+        Assert.Throws<InvalidOperationException>(() => SessionVariableCopy.Copy(variables, "", " ", null));
+    }
+
+    [Fact]
     public async Task Une_action_systeme_active_la_cible_et_met_a_jour_la_reference()
     {
         var host = new FakeHost();
@@ -517,6 +626,7 @@ public sealed class MacroEngineTests
         public IReadOnlyList<PluginStartupConfiguration> PluginStartups => StartupConfigurationList;
 
         public List<LogEntry> Logs { get; } = [];
+        public Dictionary<string, JsonElement> Variables { get; } = new(StringComparer.Ordinal);
         public List<string> ActionLogs => Logs
             .Where(log => log.Category == MacroLogCategory.Action &&
                           log.Level == LogLevel.Information)
@@ -589,6 +699,9 @@ public sealed class MacroEngineTests
             PluginRuns++;
             return PluginInitialResult?.Invoke(context.Result, context) ?? Task.CompletedTask;
         }
+
+        public void CopySessionVariable(string source, string destination, object? previousResult) =>
+            SessionVariableCopy.Copy(Variables, source, destination, previousResult);
 
         public void ApplySystemActionResult(SystemActionResult result) => SystemResults.Add(result);
 

@@ -81,6 +81,7 @@ public sealed class MacroAction : ConfigurationItem
         MacroActionKind.Stop => "Arrêter la macro",
         MacroActionKind.OpenUrl => $"Ouvrir l'URL : {Value}",
         MacroActionKind.PowerShell => $"Script PowerShell : {(string.IsNullOrWhiteSpace(Name) ? Value.Split(['\r', '\n'], 2)[0] : Name)}",
+        MacroActionKind.CopyVariable => $"Copier {(Value.Length == 0 ? "le résultat" : $"« {Value} »")} vers « {Target} »",
         MacroActionKind.DisplayInputSource => $"Entrée écran : {Target} → {Value}",
         MacroActionKind.LogitechStart => $"Logitech — démarrer l'écoute : {Value}",
         MacroActionKind.LogitechChangeHost => $"Logitech — changer d'hôte : {Value}",
@@ -139,7 +140,8 @@ public enum MacroActionKind
     RaiseEvent,
     ActivateItem,
     DeactivateItem,
-    IfJump
+    IfJump,
+    CopyVariable
 }
 
 public enum ActivationTargetKind
