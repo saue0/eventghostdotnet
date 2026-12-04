@@ -2,7 +2,10 @@ namespace EventGhostDotNet.PluginContracts;
 
 public sealed record PluginActionData(string ActionId, string Value, string Target);
 
-public sealed record PluginActionDescriptor(string Id, string Name);
+public sealed record PluginActionDescriptor(string Id, string Name)
+{
+    public bool SupportsResultVariable { get; init; }
+}
 
 public sealed record PluginStartupData(string ConfigurationId, string InstanceId, string Value, string Target);
 
@@ -60,6 +63,13 @@ public interface IPluginHost : IActionContext
 {
     IPluginUserInterface UserInterface { get; }
     string ExpandTemplate(string template) => template;
+    string ExpandSecretHeaderTemplate(string template) =>
+        System.Text.RegularExpressions.Regex.IsMatch(template, @"\{\{\s*\$eg\.secret(?:\.|\s*\}\})",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+            ? throw new NotSupportedException("Cet hôte ne prend pas en charge les secrets dans les en-têtes.")
+            : ExpandTemplate(template);
+    void SetSecret(string name, string value) =>
+        throw new NotSupportedException("Cet hôte ne prend pas en charge les secrets.");
 
     /// <summary>Inactivité système, ou <c>null</c> si la plateforme ne l'expose pas.</summary>
     IIdleTimeProvider? IdleTime => null;

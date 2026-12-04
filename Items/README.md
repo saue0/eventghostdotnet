@@ -23,7 +23,7 @@ Les actions système sont proposées lors de l’ajout d’une action à une mac
 | **Question Oui/Non** | Pose une question ; le résultat transmis à l’action suivante est `Oui` ou `Non`. |
 | **Arrêter la macro** | Termine la séquence en cours. |
 | **Ouvrir une URL** | Ouvre une URL `http` ou `https` dans le navigateur par défaut. |
-| **Script PowerShell** | Exécute un script PowerShell sous un nom obligatoire, affiché dans l’arbre et le journal à la place de la première ligne du script. Le contexte `$eg` permet notamment de journaliser, de définir un résultat et de déclencher un événement. |
+| **Script PowerShell** | Exécute un script PowerShell sous un nom obligatoire, affiché dans l’arbre et le journal à la place de la première ligne du script. Le contexte `$eg` permet notamment de journaliser, de définir un résultat et de déclencher un événement. Le bouton **Tester** exécute le texte courant avec les variables réelles de la session, sans événement ni résultat précédent ; ses effets sont réels. Son journal apparaît dans l’éditeur et la fermeture de celui-ci annule le test. |
 | **Copier vers une variable** | Copie le résultat de l'action précédente ou une variable de session dans une autre variable de session, sans modifier le résultat transmis à l'action suivante. La valeur JSON conserve sa structure. |
 | **Déclencher un événement** | Émet un nom d’événement et un payload facultatif. Le payload accepte les variables. Les macros associées à cet événement sont déclenchées. |
 | **Activer un élément** / **Désactiver un élément** | Active ou désactive un groupe, une macro, un événement, une action ou un démarrage de plugin. |
@@ -33,7 +33,9 @@ Les actions système sont proposées lors de l’ajout d’une action à une mac
 
 Les branches « Si vrai » et « Sinon » de **If / Jump / Else Jump** choisissent chacune leur mode indépendamment. Un saut vers une action reste dans la macro courante ; un saut vers une macro est conservé lors d’un copier/coller ou d’un déplacement de l’action, et la duplication d’une macro remappe la cible vers la copie lorsqu’elle désignait la macro dupliquée.
 
-Pour conserver une réponse WebRequest, placez **Copier vers une variable** juste après la requête, choisissez « Résultat de l'action précédente » et saisissez par exemple `Reponse` comme destination. Les actions suivantes peuvent utiliser `{{$eg.variable.Reponse}}`, ou `$eg.Variable.Reponse` dans un script PowerShell. La destination est remplacée si elle existe ; une variable source inexistante produit une erreur. Les variables de session disparaissent à la fermeture de l'application.
+Pour conserver une réponse WebRequest, indiquez `Reponse` dans le champ facultatif « Enregistrer le résultat dans une variable », ou placez **Copier vers une variable** après la requête. Les actions suivantes peuvent utiliser `{{$eg.variable.Reponse.code}}` et `{{$eg.variable.Reponse.body}}`, ou `$eg.Variable.Reponse` dans un script PowerShell. La destination est remplacée après réussite ; une action désactivée, annulée ou en erreur ne la modifie pas. Les variables sont partagées entre macros et disparaissent à la fermeture de l'application.
+
+Ce champ est également proposé pour **Question Oui/Non**, **If**, **If / Jump / Else Jump**, **Script PowerShell**, les lectures de véhicules et trajets Bluelink, l'état et les PID d'un processus et la lecture d'entrée d'écran. Il copie le résultat sans le modifier, y compris s'il est `null`. Le test du script PowerShell écrit aussi dans la variable choisie.
 
 Les actions **Journaliser**, **Afficher un message**, **Afficher une notification**, **Question Oui/Non**, **Ouvrir une URL** et **Déclencher un événement** (payload uniquement) développent les variables suivantes dans leur texte (et dans le titre de la notification ou de la question) :
 

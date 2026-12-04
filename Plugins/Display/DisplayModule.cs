@@ -22,7 +22,7 @@ public sealed class DisplayModule : IPlugin
         new(InputSourceAction, "Écran — changer l'entrée"),
         new(BrightnessAction, "Écran — luminosité"),
         new(ContrastAction, "Écran — contraste"),
-        new(ReadInputAction, "Écran — lire l'entrée courante")
+        new(ReadInputAction, "Écran — lire l'entrée courante") { SupportsResultVariable = true }
     ];
 
     public PluginActionData? ConfigureAction(string actionId, PluginActionData? existing, IPluginHost host)

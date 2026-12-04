@@ -192,6 +192,7 @@
                 <MenuItem Header="Recharger les _plugins" Click="ReloadPlugins_Click"/>
                 <MenuItem Header="_Préférences de démarrage" Click="StartupPreferences_Click"/>
                 <MenuItem Header="Préférences _PowerShell..." Click="PowerShellPreferences_Click"/>
+                <MenuItem Header="Gérer les _secrets..." Click="ManageSecrets_Click"/>
                 <MenuItem Header="Vérifier les _mises à jour..." Click="CheckForUpdates_Click"/>
                 <MenuItem Header="_Aperçu du journal de diagnostic..." Click="ShowLogPreview_Click"/>
                 <MenuItem Header="Ouvrir le dossier des _journaux" Click="OpenLogFolder_Click"/>
@@ -355,9 +356,13 @@
                              AutomationProperties.Name="Journal des événements"
                              AutomationProperties.HelpText="Lignes du journal de l'application. Parcourez-les avec les flèches et copiez la sélection avec Ctrl+C."
                              SelectionMode="Extended" ScrollViewer.HorizontalScrollBarVisibility="Auto" Loaded="LogList_Loaded"
+                             ContextMenuOpening="LogList_ContextMenuOpening"
                              PreviewMouseLeftButtonDown="LogList_PreviewMouseLeftButtonDown"
                              PreviewMouseLeftButtonUp="LogList_PreviewMouseLeftButtonUp"
                              PreviewMouseMove="LogList_PreviewMouseMove" MouseLeave="LogList_MouseLeave">
+                        <ListBox.ContextMenu>
+                            <ContextMenu/>
+                        </ListBox.ContextMenu>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal">

@@ -517,6 +517,164 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task Variable_de_resultat_conserve_la_structure_et_le_resultat_suivant()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Résultat");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse" });
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin });
+        var calls = 0;
+        host.PluginInitialResult = (previous, context) =>
+        {
+            if (calls++ == 0)
+                context.Result = JsonSerializer.SerializeToElement(new { code = 200, body = new[] { "ok" } });
+            else
+                Assert.Equal(200, Assert.IsType<JsonElement>(previous).GetProperty("code").GetInt32());
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("ok", host.Variables["Reponse"].GetProperty("body")[0].GetString());
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Variable_de_resultat_ne_change_pas_si_action_desactivee_ou_en_erreur()
+    {
+        var host = new FakeHost();
+        host.Variables["Reponse"] = JsonSerializer.SerializeToElement("ancien");
+        var macro = host.AddMacro("Échec");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse", IsEnabled = false });
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse" });
+        host.PluginInitialResult = (_, context) =>
+        {
+            context.Result = "nouveau";
+            throw new InvalidOperationException("échec");
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("ancien", host.Variables["Reponse"].GetString());
+        Assert.Contains(host.Logs, log => log.Level == LogLevel.Error && log.Message.Contains("échec"));
+    }
+
+    [Fact]
+    public async Task Variable_de_resultat_ne_change_pas_si_execution_annulee()
+    {
+        var host = new FakeHost();
+        host.Variables["Reponse"] = JsonSerializer.SerializeToElement("ancien");
+        var macro = host.AddMacro("Annulation");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse" });
+        using var cancellation = new CancellationTokenSource();
+        host.PluginInitialResult = (_, context) =>
+        {
+            context.Result = "nouveau";
+            cancellation.Cancel();
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, cancellation.Token);
+
+        Assert.Equal("ancien", host.Variables["Reponse"].GetString());
+    }
+
+    [Fact]
+    public async Task Variable_de_resultat_signale_une_valeur_non_serialisable()
+    {
+        var host = new FakeHost();
+        host.Variables["Reponse"] = JsonSerializer.SerializeToElement("ancien");
+        var macro = host.AddMacro("Erreur de sérialisation");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse" });
+        host.PluginInitialResult = (_, context) =>
+        {
+            context.Result = (Action)(() => { });
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("ancien", host.Variables["Reponse"].GetString());
+        Assert.Contains(host.Logs, log => log.Level == LogLevel.Error && log.Message.Contains("JSON"));
+    }
+
+    [Fact]
+    public void Variable_de_resultat_est_conservee_dans_la_configuration()
+    {
+        var action = new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse" };
+        var restored = JsonSerializer.Deserialize<MacroAction>(JsonSerializer.Serialize(action));
+        Assert.Equal("Reponse", restored!.ResultVariable);
+        Assert.Null(JsonSerializer.Deserialize<MacroAction>("""{"Kind":0}""")!.ResultVariable);
+    }
+
+    [Fact]
+    public async Task Variable_de_resultat_de_if_jump_est_disponible_dans_la_macro_cible()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Source");
+        var target = host.AddMacro("Cible");
+        target.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin });
+        macro.Actions.Add(Action(MacroActionKind.Log, "oui"));
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.IfJump, Value = "oui", IfComparison = IfComparison.Equals,
+            IfBranchMode = ConditionalJumpMode.GotoMacro, Target = target.Id.ToString(),
+            ResultVariable = "Condition"
+        });
+        host.PluginInitialResult = (_, _) =>
+        {
+            Assert.True(host.Variables["Condition"].GetBoolean());
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal(1, host.PluginRuns);
+    }
+
+    [Fact]
+    public async Task Variable_de_resultat_de_if_faux_est_enregistree_meme_si_action_suivante_sautee()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("If");
+        macro.Actions.Add(Action(MacroActionKind.Log, "non"));
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.If, Value = "oui", IfComparison = IfComparison.Equals,
+            ResultVariable = "Condition"
+        });
+        macro.Actions.Add(Action(MacroActionKind.Log, "sauté"));
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin });
+        host.PluginInitialResult = (previous, _) =>
+        {
+            Assert.Equal(false, previous);
+            Assert.False(host.Variables["Condition"].GetBoolean());
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal(1, host.PluginRuns);
+        Assert.DoesNotContain("sauté", host.ActionLogs);
+    }
+
+    [Fact]
+    public async Task Variable_de_resultat_de_question_et_script_peut_contenir_null()
+    {
+        var host = new FakeHost();
+        host.Answers.Enqueue(true);
+        var macro = host.AddMacro("Résultats");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.AskYesNo, Value = "?", ResultVariable = "Choix" });
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.PowerShell, ResultVariable = "Script" });
+        host.PowerShellHandler = (context, _) => { context.Result = null; return Task.CompletedTask; };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("Oui", host.Variables["Choix"].GetString());
+        Assert.Equal(JsonValueKind.Null, host.Variables["Script"].ValueKind);
+    }
+
+    [Fact]
     public async Task Copie_variable_absente_signale_une_erreur_sans_remplacer_la_destination()
     {
         var host = new FakeHost();

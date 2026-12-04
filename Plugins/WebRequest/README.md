@@ -14,7 +14,17 @@ Ce plugin ajoute une action de macro permettant d'envoyer une requête HTTP ou H
 - un corps facultatif encodé en UTF-8 ;
 - un délai d'expiration de 1 à 300 secondes.
 
-Le corps de la réponse est transmis au contexte de la macro comme résultat de l'action. S'il contient du JSON valide, le résultat conserve sa structure et peut être lu avec `{{$eg.result.chemin}}`, y compris dans PowerShell suivant avec `$eg.Result.chemin`. Une réponse non JSON reste une chaîne. Une réponse HTTP non réussie arrête l'action avec une erreur, mais son corps reste disponible. Les erreurs réseau et les dépassements de délai sont inscrits par le système d'exécution des macros.
+Le résultat est un objet JSON avec :
+
+- `code` : code HTTP numérique, par exemple `200` ;
+- `header` : en-têtes de réponse et de contenu, chaque nom associé à un tableau de valeurs, même s'il n'y en a qu'une ;
+- `body` : corps de réponse, structuré s'il contient du JSON valide, ou chaîne de texte sinon (vide si le corps est vide).
+
+Exemples dans un champ d'action : `{{$eg.result.code}}`, `{{$eg.result.body.user.name}}` et `{{$eg.result.header.Content-Type[0]}}`. Dans PowerShell : `$eg.Result.code`, `$eg.Result.body.user.name` et `$eg.Result.header.'Content-Type'[0]`.
+
+Le champ facultatif « Enregistrer le résultat dans une variable » permet de conserver toute la réponse après réussite, par exemple dans `Reponse` pour utiliser ensuite `{{$eg.variable.Reponse.body}}`. En cas d'erreur ou d'annulation, la variable conserve sa valeur précédente.
+
+Une réponse HTTP non réussie provoque toujours une erreur : le moteur efface alors le résultat avant l'action suivante. Les erreurs réseau et les dépassements de délai sont également inscrits dans le journal.
 
 Pour journaliser le résultat complet dans un script PowerShell placé immédiatement après la requête :
 
@@ -22,7 +32,10 @@ Pour journaliser le résultat complet dans un script PowerShell placé immédiat
 $eg.Log("Résultat JSON : $(ConvertTo-Json -InputObject $eg.Result -Depth 100 -Compress)")
 ```
 
-Pour une réponse JSON objet, une propriété peut aussi être lue avec `$eg.Result.nom`. Le résultat affiché est celui de l'action précédente ; une action intermédiaire peut le remplacer.
+Le résultat affiché est celui de l'action précédente ; une action intermédiaire peut le remplacer. Les macros existantes qui lisaient directement le corps doivent ajouter `.body` à leurs chemins. Les en-têtes de réponse peuvent contenir des données sensibles, notamment des cookies : évitez de journaliser le résultat complet sans précaution.
+
+Pour utiliser un secret sans l'inscrire en clair dans la configuration, placez par exemple `Authorization: Bearer {{$eg.secret.Token}}` dans les en-têtes. Les jetons secrets sont acceptés uniquement dans les valeurs d'en-têtes, pas dans l'URL ni le corps. Un secret absent ou contenant un saut de ligne empêche l'envoi. Les noms d'en-têtes sont journalisés, mais pas leurs valeurs.
+Utilisez HTTPS : une requête HTTP transmet le secret sans chiffrement sur le réseau.
 
 ## Prérequis et limites
 

@@ -26,11 +26,11 @@ public sealed class ProcessWatcherModule : IPlugin
     public IReadOnlyList<PluginActionDescriptor> Actions { get; } =
     [
         new(LaunchProcessAction, "Lancer un processus"),
-        new(IsProcessRunningAction, "Vérifier si un processus est actif"),
+        new(IsProcessRunningAction, "Vérifier si un processus est actif") { SupportsResultVariable = true },
         new(StopProcessAction, "Arrêter un processus"),
         new(RestartProcessAction, "Redémarrer un processus"),
         new(WaitForProcessAction, "Attendre la fin d'un processus"),
-        new(GetProcessIdsAction, "Obtenir les PID d'un processus")
+        new(GetProcessIdsAction, "Obtenir les PID d'un processus") { SupportsResultVariable = true }
     ];
     public bool HasStartupConfiguration => true;
 

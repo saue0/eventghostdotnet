@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using EventGhostDotNet.Core.Macros;
 using EventGhostDotNet.PluginContracts;
 using EventGhostDotNet.Plugins.WebRequest;
 using Xunit;
@@ -26,7 +27,7 @@ public sealed class WebRequestModuleTests
     }
 
     [Fact]
-    public async Task Execute_retourne_le_corps_et_refuse_un_statut_erreur()
+    public async Task Execute_expose_la_reponse_et_refuse_un_statut_erreur()
     {
         var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.NotFound)
         {
@@ -40,18 +41,22 @@ public sealed class WebRequestModuleTests
             module.ExecuteActionAsync(new PluginActionData("Send", value, "https://example.test/missing"),
                 host, CancellationToken.None));
 
-        Assert.Equal("introuvable", host.Result);
+        var result = Assert.IsType<JsonElement>(host.Result);
+        Assert.Equal(404, result.GetProperty("code").GetInt32());
+        Assert.Equal("introuvable", result.GetProperty("body").GetString());
         Assert.Contains(host.LogMessages, message => message.Contains("404"));
     }
 
     [Fact]
     public async Task Execute_convertit_une_reponse_json_en_resultat_structure()
     {
-        var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("""{"user":{"name":"Alice"},"active":true}""",
                 Encoding.UTF8, "application/json")
-        });
+        };
+        response.Headers.TryAddWithoutValidation("Set-Cookie", new[] { "a=1", "b=2" });
+        var handler = new StubHandler(response);
         await using var module = new WebRequestModule(new HttpClient(handler));
         var value = """{"Method":"GET","Url":"https://example.test/user","Headers":"","Body":"","TimeoutSeconds":30}""";
         var host = new Host();
@@ -60,8 +65,47 @@ public sealed class WebRequestModuleTests
             host, CancellationToken.None);
 
         var result = Assert.IsType<JsonElement>(host.Result);
-        Assert.Equal("Alice", result.GetProperty("user").GetProperty("name").GetString());
-        Assert.True(result.GetProperty("active").GetBoolean());
+        Assert.Equal(new[] { "code", "header", "body" },
+            result.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(200, result.GetProperty("code").GetInt32());
+        var body = result.GetProperty("body");
+        Assert.Equal("Alice", body.GetProperty("user").GetProperty("name").GetString());
+        Assert.True(body.GetProperty("active").GetBoolean());
+        var headers = result.GetProperty("header");
+        Assert.Equal(new[] { "a=1", "b=2" },
+            headers.GetProperty("Set-Cookie").EnumerateArray().Select(value => value.GetString()));
+        Assert.Contains("application/json", headers.GetProperty("Content-Type")[0].GetString());
+        Assert.Equal("200", MacroValueFormatter.FormatPath(result, "code"));
+        Assert.Equal("Alice", MacroValueFormatter.FormatPath(result, "body.user.name"));
+        Assert.Equal("b=2", MacroValueFormatter.FormatPath(result, "header.Set-Cookie[1]"));
+    }
+
+    [Theory]
+    [InlineData("[1]", JsonValueKind.Array)]
+    [InlineData("null", JsonValueKind.Null)]
+    [InlineData("", JsonValueKind.String)]
+    [InlineData("texte brut", JsonValueKind.String)]
+    [InlineData("true", JsonValueKind.True)]
+    public async Task Execute_conserve_la_forme_du_corps(string content, JsonValueKind expectedKind)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.NoContent)
+        {
+            Content = new StringContent(content, Encoding.UTF8)
+        };
+        await using var module = new WebRequestModule(new HttpClient(new StubHandler(response)));
+        var value = """{"Method":"GET","Url":"https://example.test/","Headers":"","Body":"","TimeoutSeconds":30}""";
+        var host = new Host();
+
+        await module.ExecuteActionAsync(new PluginActionData("Send", value, ""), host, CancellationToken.None);
+
+        var result = Assert.IsType<JsonElement>(host.Result);
+        Assert.Equal(204, result.GetProperty("code").GetInt32());
+        var body = result.GetProperty("body");
+        Assert.Equal(expectedKind, body.ValueKind);
+        if (expectedKind == JsonValueKind.Array)
+            Assert.Equal(1, body.GetArrayLength());
+        if (expectedKind == JsonValueKind.String)
+            Assert.Equal(content, body.GetString());
     }
 
     [Fact]
@@ -79,6 +123,32 @@ public sealed class WebRequestModuleTests
             host, CancellationToken.None);
 
         Assert.Equal("Bearer secret-token", sent!.Headers.GetValues("Authorization").Single());
+        Assert.DoesNotContain(host.LogMessages, message => message.Contains("secret-token"));
+    }
+
+    [Fact]
+    public async Task Execute_refuse_un_secret_contenant_un_saut_de_ligne()
+    {
+        var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.OK));
+        await using var module = new WebRequestModule(new HttpClient(handler));
+        var value = """{"Method":"GET","Url":"https://example.test/me","Headers":"Authorization: Bearer {{$eg.secret.Token}}","Body":"","TimeoutSeconds":30}""";
+        var host = new Host { HeaderExpand = text => text.Replace(
+            "{{$eg.secret.Token}}", "valeur-secrete\r\nX-Injecte: oui", StringComparison.Ordinal) };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            module.ExecuteActionAsync(new PluginActionData("Send", value, ""), host, CancellationToken.None));
+        Assert.DoesNotContain("valeur-secrete", error.Message);
+        Assert.DoesNotContain(host.LogMessages, message => message.Contains("valeur-secrete"));
+    }
+
+    [Fact]
+    public async Task Execute_refuse_un_secret_si_l_hote_ne_le_prend_pas_en_charge()
+    {
+        var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.OK));
+        await using var module = new WebRequestModule(new HttpClient(handler));
+        var value = """{"Method":"GET","Url":"https://example.test/me","Headers":"Authorization: Bearer {{ $eg.secret.Token }}","Body":"","TimeoutSeconds":30}""";
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            module.ExecuteActionAsync(new PluginActionData("Send", value, ""), new Host(), CancellationToken.None));
     }
 
     [Fact]
@@ -152,10 +222,22 @@ public sealed class WebRequestModuleTests
         public List<string> LogMessages { get; } = [];
         public object? Result { get; set; }
         public Func<string, string>? Expand { get; init; }
+        public Func<string, string>? HeaderExpand { get; init; }
         public string ExpandTemplate(string template) => Expand?.Invoke(template) ?? template;
+        public string ExpandSecretHeaderTemplate(string template) =>
+            HeaderExpand is not null ? HeaderExpand(template) : ((IPluginHost)new DefaultHeaderHost(this)).ExpandSecretHeaderTemplate(template);
         public void Log(string message) => LogMessages.Add(message);
         public void Log(string message, LogLevel level) => LogMessages.Add(message);
         public void RaiseEvent(string name, string? payload) { }
+        public IReadOnlyList<PluginActionData> GetConfiguredActions(string pluginId) => [];
+    }
+
+    private sealed class DefaultHeaderHost(Host host) : IPluginHost
+    {
+        public IPluginUserInterface UserInterface => host.UserInterface;
+        public string ExpandTemplate(string template) => host.ExpandTemplate(template);
+        public void Log(string message) => host.Log(message);
+        public void RaiseEvent(string name, string? payload) => host.RaiseEvent(name, payload);
         public IReadOnlyList<PluginActionData> GetConfiguredActions(string pluginId) => [];
     }
 }

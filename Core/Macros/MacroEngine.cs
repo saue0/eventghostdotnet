@@ -66,6 +66,7 @@ public sealed class MacroEngine(IMacroExecutionHost host)
 
             var nextActionIndex = actionIndex + 1;
             var stopAfterJump = false;
+            MacroDefinition? conditionalMacro = null;
             var actionContext = host.CreateContext(
                 actionContextToken ?? cancellationToken,
                 previousActionResult,
@@ -224,11 +225,9 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                                         "L'action cible de If / Jump n'est plus dans la séquence.");
                                 break;
                             case ConditionalJumpMode.GotoMacro:
-                                var branchMacro = MacroNavigation.FindSystemTargetMacro(host.Macros,
+                                conditionalMacro = MacroNavigation.FindSystemTargetMacro(host.Macros,
                                     ifJumpCondition ? action.Target : action.ElseTarget);
-                                await ExecuteAsync(branchMacro, cancellationToken, callDepth + 1,
-                                    triggerEvent: triggerEvent, logIndentLevel: actionLogIndentLevel,
-                                    actionContextToken: actionContextToken);
+                                MacroExecutionLimits.EnsureCallDepth(callDepth + 1);
                                 nextActionIndex = actionIds.Length;
                                 break;
                             default:
@@ -238,6 +237,16 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                     default:
                         throw new InvalidOperationException($"Type d'action non pris en charge : {action.Kind}");
                 }
+                if (!string.IsNullOrWhiteSpace(action.ResultVariable))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    actionContext.CancellationToken.ThrowIfCancellationRequested();
+                    host.CopySessionVariable(string.Empty, action.ResultVariable, actionContext.Result);
+                }
+                if (conditionalMacro is not null)
+                    await ExecuteAsync(conditionalMacro, cancellationToken, callDepth + 1,
+                        triggerEvent: triggerEvent, logIndentLevel: actionLogIndentLevel,
+                        actionContextToken: actionContextToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

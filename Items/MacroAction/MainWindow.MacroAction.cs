@@ -180,6 +180,25 @@ public partial class MainWindow
         };
     }
 
+    private static TextBox AddResultVariableField(StackPanel panel, MacroAction? existing)
+    {
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Enregistrer le résultat dans une variable (facultatif) :",
+            Margin = new Thickness(0, 8, 0, 5)
+        });
+        var field = new TextBox
+        {
+            Text = existing?.ResultVariable ?? string.Empty,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        panel.Children.Add(field);
+        return field;
+    }
+
+    private static string? ReadResultVariable(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
+
     private MacroAction? PromptForYesNoAction(MacroAction? existing)
     {
         var dialog = new Window
@@ -206,6 +225,7 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 0, 12)
         };
         panel.Children.Add(title);
+        var resultVariable = AddResultVariableField(panel, existing);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button { Content = "Enregistrer", IsDefault = true };
@@ -224,7 +244,11 @@ public partial class MainWindow
         dialog.Content = panel;
 
         return dialog.ShowDialog() == true
-            ? new MacroAction { Kind = MacroActionKind.AskYesNo, Value = question.Text, Target = title.Text }
+            ? new MacroAction
+            {
+                Kind = MacroActionKind.AskYesNo, Value = question.Text, Target = title.Text,
+                ResultVariable = ReadResultVariable(resultVariable.Text)
+            }
             : null;
     }
 
@@ -786,6 +810,7 @@ public partial class MainWindow
             });
         }
 
+        var resultVariable = kind == MacroActionKind.If ? AddResultVariableField(panel, existing) : null;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button { Content = "Enregistrer", IsDefault = true };
@@ -819,7 +844,8 @@ public partial class MainWindow
                 Kind = kind,
                 IfComparison = comparison,
                 IfLeft = string.IsNullOrWhiteSpace(ifLeftValue?.Text) ? null : ifLeftValue.Text,
-                Value = comparisonValue?.Text ?? string.Empty
+                Value = comparisonValue?.Text ?? string.Empty,
+                ResultVariable = ReadResultVariable(resultVariable?.Text)
             };
         }
 
@@ -985,6 +1011,7 @@ public partial class MainWindow
         elseModeSelector.SelectionChanged += (_, _) => UpdateBranchTargets();
         UpdateBranchTargets();
 
+        var resultVariable = AddResultVariableField(panel, existing);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button { Content = "Enregistrer", IsDefault = true };
@@ -1032,6 +1059,7 @@ public partial class MainWindow
             Kind = MacroActionKind.IfJump,
             IfComparison = comparison,
             IfLeft = string.IsNullOrWhiteSpace(ifLeftValue.Text) ? null : ifLeftValue.Text,
+            ResultVariable = ReadResultVariable(resultVariable.Text),
             Value = comparisonValue.Text,
             IfBranchMode = ifMode == ConditionalJumpMode.GotoAction ? null : ifMode,
             ElseBranchMode = elseMode == ConditionalJumpMode.GotoAction ? null : elseMode,
@@ -1192,6 +1220,33 @@ public partial class MainWindow
         WriteLog($"Action supprimée de « {macro.Name} ».");
     }
 
+    private sealed class ResultVariablePluginUserInterface(IPluginUserInterface inner, string? initialValue)
+        : IPluginUserInterface
+    {
+        private const string FieldKey = "__EventGhostDotNet_ResultVariable";
+        public string? ResultVariable { get; private set; } = initialValue;
+        public bool Shown { get; private set; }
+
+        public UiResult? ShowDialog(UiDialog dialog)
+        {
+            if (dialog.Body.OfType<UiField>().Any(field => field.Key == FieldKey))
+                throw new InvalidOperationException("Le dialogue du plugin utilise un nom de champ réservé.");
+            Shown = true;
+            var extended = dialog with
+            {
+                Body = [.. dialog.Body, new UiField(FieldKey,
+                    "Enregistrer le résultat dans une variable (facultatif) :", UiFieldKind.Text, ResultVariable)]
+            };
+            var result = inner.ShowDialog(extended);
+            if (result is not null)
+                ResultVariable = ReadResultVariable(result.Get(FieldKey));
+            return result;
+        }
+
+        public void ShowMessage(string message, string title) => inner.ShowMessage(message, title);
+        public bool Confirm(string message, string title) => inner.Confirm(message, title);
+    }
+
     private MacroAction? ConfigurePluginAction(
         string pluginId, string actionId, MacroAction? existing, string? instanceId = null)
     {
@@ -1205,7 +1260,12 @@ public partial class MainWindow
 
         try
         {
-            var host = new PluginHost(this, CreateActionContext(_sessionCancellation.Token));
+            var supportsResultVariable = plugin.Actions.Any(descriptor =>
+                string.Equals(descriptor.Id, actionId, StringComparison.Ordinal) && descriptor.SupportsResultVariable);
+            var variableUi = supportsResultVariable
+                ? new ResultVariablePluginUserInterface(new PluginUserInterface(this), existing?.ResultVariable)
+                : null;
+            var host = new PluginHost(this, CreateActionContext(_sessionCancellation.Token), userInterface: variableUi);
             var provider = plugin as IPluginInstanceProvider;
             instanceId = existing?.InstanceId ?? instanceId;
             PluginActionData? data;
@@ -1225,6 +1285,9 @@ public partial class MainWindow
                 return null;
             if (!string.Equals(data.ActionId, actionId, StringComparison.Ordinal))
                 throw new InvalidOperationException("Le plugin a retourné un type d'action inattendu.");
+            if (variableUi is { Shown: false } &&
+                variableUi.ShowDialog(new UiDialog("Résultat de l'action", [], "Enregistrer")) is null)
+                return null;
             return new MacroAction
             {
                 Kind = MacroActionKind.Plugin,
@@ -1233,6 +1296,7 @@ public partial class MainWindow
                 Value = data.Value,
                 Target = data.Target,
                 InstanceId = instanceId,
+                ResultVariable = variableUi?.ResultVariable ?? (supportsResultVariable ? null : existing?.ResultVariable),
                 PluginDisplayName = plugin.DescribeAction(data)
             };
         }
@@ -1330,7 +1394,8 @@ public partial class MainWindow
         var editor = new PowerShellScriptEditor
         {
             Text = existing?.Value ??
-                   "# Exemple : écrire dans le journal\nWrite-Output 'Bonjour depuis PowerShell'"
+                   "# Exemple : écrire dans le journal\nWrite-Output 'Bonjour depuis PowerShell'",
+            MinHeight = 140
         };
 
         var dialog = new Window
@@ -1339,14 +1404,14 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Width = 760,
-            Height = 500,
+            Height = 650,
             MinWidth = 680,
             MinHeight = 450
         };
         var panel = new DockPanel { Margin = new Thickness(16) };
         var warning = new TextBlock
         {
-            Text = "Le script s'exécute avec les droits de l'application. N'utilisez que du code de confiance.",
+            Text = "Le script et son test s'exécutent avec les droits de l'application et peuvent modifier la session. N'utilisez que du code de confiance.",
             Foreground = EventGhostDotNet.Theme.AppTheme.GetBrush("ErrorTextBrush", Brushes.DarkRed),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10)
@@ -1374,6 +1439,10 @@ public partial class MainWindow
         namePanel.Children.Add(name);
         DockPanel.SetDock(namePanel, Dock.Top);
         panel.Children.Add(namePanel);
+        var resultVariablePanel = new StackPanel();
+        var resultVariable = AddResultVariableField(resultVariablePanel, existing);
+        DockPanel.SetDock(resultVariablePanel, Dock.Top);
+        panel.Children.Add(resultVariablePanel);
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -1382,6 +1451,7 @@ public partial class MainWindow
         };
         DockPanel.SetDock(buttons, Dock.Bottom);
         var cancel = new Button { Content = "Annuler", IsCancel = true };
+        var test = new Button { Content = "Tester", Margin = new Thickness(0, 0, 8, 0) };
         var add = new Button
         {
             Content = existing is null ? "Ajouter le script" : "Enregistrer le script",
@@ -1404,6 +1474,7 @@ public partial class MainWindow
             }
             dialog.DialogResult = true;
         };
+        buttons.Children.Add(test);
         buttons.Children.Add(cancel);
         buttons.Children.Add(add);
         panel.Children.Add(buttons);
@@ -1423,6 +1494,113 @@ public partial class MainWindow
         };
         DockPanel.SetDock(useWindowsPowerShell, Dock.Bottom);
         panel.Children.Add(useWindowsPowerShell);
+        var testOutput = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Height = 110,
+            Margin = new Thickness(0, 5, 0, 0)
+        };
+        var testOutputExpander = new Expander
+        {
+            Header = "Journal du test",
+            Content = testOutput,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        DockPanel.SetDock(testOutputExpander, Dock.Bottom);
+        panel.Children.Add(testOutputExpander);
+        void AppendTestLog(string message, LogLevel level)
+        {
+            if (!dialog.IsVisible)
+                return;
+            const int maximumCharacters = 200_000;
+            var line = $"[{level}] {message}{Environment.NewLine}";
+            if (testOutput.Text.Length + line.Length > maximumCharacters)
+            {
+                testOutput.Text = "[Journal du test tronqué ; le journal principal conserve les entrées.]"
+                    + Environment.NewLine;
+                if (line.Length > maximumCharacters)
+                    line = line[..maximumCharacters];
+            }
+            testOutput.AppendText(line);
+            testOutput.ScrollToEnd();
+        }
+
+        CancellationTokenSource? activeTest = null;
+        dialog.Closed += (_, _) => activeTest?.Cancel();
+        test.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(editor.Text))
+            {
+                MessageBox.Show(dialog, "Le script ne peut pas être vide.", "Script vide",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            var script = editor.Text;
+            var unlimited = unlimitedExecution.IsChecked == true;
+            var useWindows = useWindowsPowerShell.IsChecked == true;
+            var destination = ReadResultVariable(resultVariable.Text);
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
+            activeTest = cancellation;
+            var token = cancellation.Token;
+            var context = CreateActionContext(token, logIndentLevel: 1, logObserver: AppendTestLog);
+            test.IsEnabled = false;
+            testOutput.Clear();
+            testOutputExpander.IsExpanded = true;
+            AppendTestLog("Test en attente dans la file d'exécution.", LogLevel.Information);
+            PostLog("Test PowerShell demandé depuis l'éditeur.");
+            var started = false;
+            try
+            {
+                await _macroExecutionQueue.EnqueueAsync(async () =>
+                {
+                    started = true;
+                    context.Log("Début du test PowerShell.");
+                    try
+                    {
+                        var execution = RunPowerShellAsync(script, unlimited, useWindows, context, token);
+                        _activeMacroExecutions.Add(execution);
+                        try
+                        {
+                            await execution;
+                            if (destination is not null)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                ((IMacroExecutionHost)this).CopySessionVariable(string.Empty, destination, context.Result);
+                            }
+                        }
+                        finally
+                        {
+                            _activeMacroExecutions.Remove(execution);
+                        }
+                        context.Log("Test PowerShell terminé.");
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        context.Log("Test PowerShell annulé.", LogLevel.Warning);
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException or IOException or
+                                                       JsonException or TimeoutException or UnauthorizedAccessException or
+                                                       System.ComponentModel.Win32Exception or System.Security.SecurityException)
+                    {
+                        context.Log($"Erreur du test PowerShell : {exception.Message}", LogLevel.Error);
+                    }
+                }, token);
+                if (!started && token.IsCancellationRequested)
+                {
+                    PostLog("Test PowerShell annulé avant son exécution.");
+                    AppendTestLog("Test annulé avant son exécution.", LogLevel.Warning);
+                }
+            }
+            finally
+            {
+                activeTest = null;
+                if (dialog.IsVisible)
+                    test.IsEnabled = true;
+            }
+        };
         panel.Children.Add(editor);
         dialog.Content = panel;
         dialog.Loaded += (_, _) =>
@@ -1440,6 +1618,7 @@ public partial class MainWindow
                 Name = name.Text.Trim(),
                 Value = editor.Text,
                 Target = existing?.Target ?? string.Empty,
+                ResultVariable = ReadResultVariable(resultVariable.Text),
                 UnlimitedExecution = unlimitedExecution.IsChecked == true,
                 UseWindowsPowerShell = useWindowsPowerShell.IsChecked == true
             }
@@ -1582,12 +1761,16 @@ public partial class MainWindow
             {
                 private readonly Func<string, object> get;
                 private readonly Action<string, object> set;
+                private readonly Func<string> dump;
 
-                public EventGhostSessionVariables(Func<string, object> get, Action<string, object> set)
+                public EventGhostSessionVariables(Func<string, object> get, Action<string, object> set, Func<string> dump)
                 {
                     this.get = get;
                     this.set = set;
+                    this.dump = dump;
                 }
+
+                public override string ToString() { return dump(); }
 
                 public override bool TryGetMember(GetMemberBinder binder, out object result)
                 {
@@ -1622,12 +1805,50 @@ public partial class MainWindow
                     return false;
                 }
             }
+
+            public sealed class EventGhostSecrets : DynamicObject
+            {
+                private readonly Func<string, object> get;
+
+                public EventGhostSecrets(Func<string, object> get) { this.get = get; }
+                public override string ToString() { return "[masqué]"; }
+                public override bool TryGetMember(GetMemberBinder binder, out object result)
+                {
+                    result = get(binder.Name);
+                    return true;
+                }
+                public override bool TryGetIndex(GetIndexBinder binder, object[] indexes, out object result)
+                {
+                    if (indexes.Length == 1 && indexes[0] is string)
+                    {
+                        result = get((string)indexes[0]);
+                        return true;
+                    }
+                    result = null;
+                    return false;
+                }
+            }
             '@
             $__egVariableGet = { param($Name) return ,($eg.GetVariable($Name)) }.GetNewClosure()
             $__egVariableSet = { param($Name, $Value) $eg.SetVariable($Name, $Value) }.GetNewClosure()
+            $__egVariableDump = { return $eg.InvokeHost('Dump', 'Variables', $null) }.GetNewClosure()
             $eg | Add-Member -MemberType NoteProperty -Name Variable -Value (
                 [EventGhostSessionVariables]::new(
-                    [Func[string, object]]$__egVariableGet, [Action[string, object]]$__egVariableSet))
+                    [Func[string, object]]$__egVariableGet, [Action[string, object]]$__egVariableSet,
+                    [Func[string]]$__egVariableDump))
+            $__egSecretGet = { param($Name) return ,($eg.InvokeHost('GetSecret', $Name, $null)) }.GetNewClosure()
+            $eg | Add-Member -MemberType NoteProperty -Name Secret -Value (
+                [EventGhostSecrets]::new([Func[string, object]]$__egSecretGet))
+            $eg | Add-Member -Force -MemberType ScriptMethod -Name ToString -Value {
+                $resultJson = if ($null -eq $this.Result) { 'null' } else {
+                    ConvertTo-Json -InputObject $this.Result -Compress -Depth 100 -ErrorAction Stop
+                }
+                $eventJson = if ($null -eq $this.Event) { 'null' } else {
+                    ConvertTo-Json -InputObject $this.Event -Compress -Depth 100 -ErrorAction Stop
+                }
+                return '{"Result":' + $resultJson + ',"Event":' + $eventJson +
+                    ',"Variable":' + $this.Variable.ToString() + ',"Secret":"[masqué]"}'
+            }
             $eg | Add-Member -MemberType ScriptMethod -Name Notify -Value {
                 param([string]$Title, [string]$Message, [AllowNull()][object]$Key = $null)
                 if ($null -ne $Key -and $Key -isnot [string]) {
@@ -1784,7 +2005,8 @@ public partial class MainWindow
                     response = new { Ok = true, Value = value, Error = (string?)null };
                 }
                 catch (Exception exception) when (exception is JsonException or InvalidOperationException or
-                                                   ArgumentException or KeyNotFoundException)
+                                                   ArgumentException or KeyNotFoundException or IOException or
+                                                   UnauthorizedAccessException)
                 {
                     response = new { Ok = false, Value = (object?)null, Error = exception.Message };
                 }

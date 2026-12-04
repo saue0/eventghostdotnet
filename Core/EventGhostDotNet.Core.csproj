@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\PluginContracts\PluginContracts.csproj" />
     <InternalsVisibleTo Include="EventGhostDotNet" />
+    <Compile Include="..\Plugins\Shared\ProtectedJsonStore.cs" Link="Secrets\ProtectedJsonStore.cs" />
   </ItemGroup>
 
 </Project>

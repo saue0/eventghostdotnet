@@ -1,6 +1,9 @@
-﻿using System.Text.Json;
+﻿using System.IO;
+using System.Text.Json;
+using System.Text.Encodings.Web;
 using System.Windows.Threading;
 using EventGhostDotNet.Core.Macros;
+using EventGhostDotNet.Core.Secrets;
 
 namespace EventGhostDotNet;
 
@@ -8,17 +11,32 @@ public partial class MainWindow
 {
     private readonly Dictionary<string, JsonElement> _scriptVariables = new(StringComparer.Ordinal);
     private readonly object _scriptVariablesLock = new();
+    private readonly SecretVault _secretVault = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "EventGhostDotNet", "secrets", "vault"));
+    private static readonly JsonSerializerOptions ScriptVariableDumpOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     /// <summary>Développe les jetons <c>{{$eg.…}}</c> d'un texte d'action.</summary>
-    private string ExpandActionTemplate(string template, object? previousResult, TriggerEvent? triggerEvent) =>
-        MacroTemplate.Expand(template, path => ResolveActionTemplateValue(path, previousResult, triggerEvent));
+    private string ExpandActionTemplate(string template, object? previousResult, TriggerEvent? triggerEvent,
+        bool allowSecrets = false) =>
+        MacroTemplate.Expand(template, path => ResolveActionTemplateValue(path, previousResult, triggerEvent, allowSecrets));
 
     private string? ResolveActionTemplateValue(
-        string path, object? previousResult, TriggerEvent? triggerEvent)
+        string path, object? previousResult, TriggerEvent? triggerEvent, bool allowSecrets = false)
     {
         var separator = path.IndexOf('.');
         var root = separator < 0 ? path : path[..separator];
         var remainder = separator < 0 ? string.Empty : path[(separator + 1)..];
+
+        if (string.Equals(root, "secret", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!allowSecrets)
+                throw new InvalidOperationException("Les secrets ne peuvent être utilisés que dans les en-têtes de requêtes Web.");
+            return _secretVault.Get(remainder);
+        }
 
         if (string.Equals(root, "result", StringComparison.OrdinalIgnoreCase))
             return remainder.Length == 0
@@ -80,10 +98,15 @@ public partial class MainWindow
             return null;
         }
 
+        if (operation == "GetSecret")
+            return _secretVault.Get(name);
+
         lock (_scriptVariablesLock)
         {
             switch (operation)
             {
+                case "Dump":
+                    return JsonSerializer.Serialize(_scriptVariables, ScriptVariableDumpOptions);
                 case "Get":
                     return _scriptVariables.TryGetValue(name, out var value) ? value : null;
                 case "Has":

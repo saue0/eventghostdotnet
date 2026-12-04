@@ -83,6 +83,9 @@ Les actions reçoivent un `IPluginHost` et un jeton d'annulation :
 
 - `host.Log(message)` ajoute un message de niveau Information au journal. `host.Log(message, LogLevel.Warning)` permet de préciser le niveau (`Debug`, `Information`, `Warning` ou `Error`).
 - `host.Result` transmet une valeur à l'action suivante de la macro.
+- Une action qui définit toujours un résultat exploitable après réussite peut déclarer `SupportsResultVariable = true` sur son `PluginActionDescriptor`. L'application propose alors une destination facultative et copie le résultat en JSON après réussite. Ne l'activez pas pour une action qui retourne des secrets.
+- `host.SetSecret(nom, valeur)` écrit dans le coffre général et remplace la valeur existante. Ne placez pas la valeur dans `host.Result` ou les journaux.
+- `host.ExpandSecretHeaderTemplate(texte)` développe les jetons secrets dans une valeur d'en-tête HTTP ; le plugin doit empêcher les sauts de ligne et ne pas journaliser la valeur développée. `host.ExpandTemplate` ordinaire refuse les jetons secrets dans l'application.
 - `host.RaiseEvent(name, payload)` émet un événement que les macros peuvent écouter.
 - `host.GetMacros()` retourne les identifiants et noms des macros configurées ; `host.RunMacroAsync(id, cancellationToken)` exécute une macro active par son identifiant et signale une cible absente ou désactivée.
 - `host.UserInterface` fournit `ShowMessage(message, title)`, `Confirm(message, title)` et `ShowDialog(UiDialog)` pour un dialogue déclaratif ; le contrat ne référence aucune API de toolkit.

@@ -119,7 +119,7 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
     public string DescribeAction(PluginActionData action)
     {
         var name = _settings.TryGetValue(action.Target, out var settings) ? settings.Name : "fournisseur absent";
-        return $"OAuth2 — obtenir le jeton « {name} »";
+        return $"OAuth2 — obtenir le jeton « {name} » vers le secret « {action.Value} »";
     }
 
     public async Task ExecuteActionAsync(
@@ -129,6 +129,8 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
             throw new InvalidOperationException($"Action OAuth2 inconnue : {action.ActionId}");
         if (!_settings.TryGetValue(action.Target, out var settings))
             throw new InvalidOperationException("Le fournisseur OAuth2 de cette action n'est pas démarré.");
+        if (!SecretName.IsValid(action.Value))
+            throw new InvalidOperationException("Configurez un nom de secret valide dans l'action OAuth2.");
 
         var gate = _tokenLocks.GetOrAdd(action.Target, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
@@ -136,6 +138,7 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
         try
         {
             token = await GetTokenAsync(action.Target, settings, host, cancellationToken);
+            host.SetSecret(action.Value, token.AccessToken);
         }
         finally
         {
@@ -143,7 +146,6 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
         }
         host.Result = JsonSerializer.SerializeToElement(new
         {
-            token.AccessToken,
             token.TokenType,
             token.ExpiresAt
         }, OAuth2Json.Options);
@@ -167,10 +169,22 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
     public PluginActionData BindInstance(PluginActionData action, PluginActionData configuration) =>
         action with { Target = configuration.Target };
     public PluginActionData? ConfigureInstanceAction(
-        string actionId, PluginActionData? existing, PluginActionData configuration, IPluginHost host) =>
-        actionId == GetAccessTokenAction
-            ? new PluginActionData(actionId, string.Empty, configuration.Target)
-            : throw new InvalidOperationException($"Action OAuth2 inconnue : {actionId}");
+        string actionId, PluginActionData? existing, PluginActionData configuration, IPluginHost host)
+    {
+        if (actionId != GetAccessTokenAction)
+            throw new InvalidOperationException($"Action OAuth2 inconnue : {actionId}");
+        var dialog = new UiDialog("Secret du jeton OAuth2",
+            [
+                new UiText("Le jeton remplace le secret portant ce nom à chaque exécution."),
+                new UiField("Secret", "Nom du secret :", UiFieldKind.Text, existing?.Value)
+            ],
+            "Enregistrer",
+            values => SecretName.IsValid(values.Get("Secret"))
+                ? null
+                : "Le nom doit commencer par une lettre ou « _ » et contenir seulement des lettres, des chiffres ou « _ ».");
+        var values = host.UserInterface.ShowDialog(dialog);
+        return values is null ? null : new PluginActionData(actionId, values.Get("Secret")!, configuration.Target);
+    }
 
     public Task ResetAsync()
     {

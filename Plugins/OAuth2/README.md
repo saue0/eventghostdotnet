@@ -12,24 +12,26 @@ Les navigateurs et fournisseurs doivent accepter une URL de redirection localhos
 
 ## Action
 
-**Obtenir un jeton OAuth2** renvoie un résultat JSON structuré :
+**Obtenir un jeton OAuth2** enregistre le jeton dans le secret nommé dans l'action, par exemple `TokenNodeRed`. La valeur précédente de ce secret est remplacée. Son résultat JSON ne contient que les métadonnées :
 
 ```text
-{{$eg.result.accessToken}}
 {{$eg.result.tokenType}}
 {{$eg.result.expiresAt}}
 ```
 
-L'action Requête Web développe les variables dans son URL, ses en-têtes et son corps. Exemple d'en-tête :
+Exécutez cette action avant la requête : elle réutilise le jeton en cache ou le renouvelle si nécessaire. Exemple d'en-tête de l'action Requête Web :
 
 ```text
-Authorization: Bearer {{$eg.result.accessToken}}
+Authorization: Bearer {{$eg.secret.TokenNodeRed}}
 ```
+
+Le jeton est également accessible avec `$eg.Secret.TokenNodeRed` dans PowerShell. Les actions OAuth2 créées avant ce changement doivent être modifiées pour choisir un nom de secret ; remplacez les usages de `{{$eg.result.accessToken}}`.
 
 ## Sécurité
 
 - Les secrets et jetons sont chiffrés avec DPAPI et ne peuvent être lus que par le compte Windows qui les a enregistrés.
-- Ils ne sont pas inclus dans les journaux ni dans les fichiers de configuration ordinaires.
+- Ils ne sont pas inclus automatiquement dans les journaux ni dans les fichiers de configuration ordinaires. Un script peut toutefois les divulguer explicitement.
 - Un Client secret est facultatif pour les clients publics utilisant PKCE.
 - Le coffre se trouve dans `%LOCALAPPDATA%\EventGhostDotNet\secrets\oauth2`.
+- Le jeton utilisé par les macros est aussi stocké dans le coffre général `%LOCALAPPDATA%\EventGhostDotNet\secrets\vault`.
 - Une copie du profil ou une réinstallation Windows peut rendre les secrets illisibles ; le fournisseur devra être réauthentifié.

@@ -36,7 +36,7 @@ public sealed partial class WebRequestModule : IPlugin, IAsyncDisposable
     public string Name => "Requête Web";
     public IReadOnlyList<PluginActionDescriptor> Actions { get; } =
     [
-        new(SendAction, "Envoyer une requête Web")
+        new(SendAction, "Envoyer une requête Web") { SupportsResultVariable = true }
     ];
 
     public PluginActionData? ConfigureAction(
@@ -106,7 +106,7 @@ public sealed partial class WebRequestModule : IPlugin, IAsyncDisposable
         settings = settings with
         {
             Url = host.ExpandTemplate(settings.Url),
-            Headers = host.ExpandTemplate(settings.Headers),
+            Headers = ExpandHeaderValues(settings.Headers, host),
             Body = host.ExpandTemplate(settings.Body)
         };
         var expandedError = ValidateSettings(settings);
@@ -132,15 +132,26 @@ public sealed partial class WebRequestModule : IPlugin, IAsyncDisposable
                 request, HttpCompletionOption.ResponseContentRead, timeout.Token);
             var content = await response.Content.ReadAsStringAsync(timeout.Token);
             stopwatch.Stop();
+            object body;
             try
             {
                 using var json = JsonDocument.Parse(content);
-                host.Result = json.RootElement.Clone();
+                body = json.RootElement.Clone();
             }
             catch (JsonException)
             {
-                host.Result = content;
+                body = content;
             }
+            var headers = response.Headers.Concat(response.Content.Headers)
+                .GroupBy(header => header.Key, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.SelectMany(header => header.Value).ToArray(),
+                    StringComparer.OrdinalIgnoreCase);
+            host.Result = JsonSerializer.SerializeToElement(new
+            {
+                code = (int)response.StatusCode,
+                header = headers,
+                body
+            });
             host.Log($"Requête {settings.Method} {endpoint} terminée : {(int)response.StatusCode} " +
                      $"({response.StatusCode}).");
             host.Log($"WebRequest : réponse {(int)response.StatusCode} " +
@@ -287,4 +298,13 @@ public sealed partial class WebRequestModule : IPlugin, IAsyncDisposable
 
     private static string NormalizeHeaders(string value) =>
         string.Join(Environment.NewLine, ParseHeaders(value).Select(header => $"{header.Name}: {header.Value}"));
+
+    private static string ExpandHeaderValues(string headers, IPluginHost host) =>
+        string.Join(Environment.NewLine, ParseHeaders(headers).Select(header =>
+        {
+            var value = host.ExpandSecretHeaderTemplate(header.Value);
+            if (value.Contains('\r') || value.Contains('\n'))
+                throw new InvalidOperationException("La valeur d'un en-tête HTTP ne peut pas contenir de saut de ligne.");
+            return $"{header.Name}: {value}";
+        }));
 }

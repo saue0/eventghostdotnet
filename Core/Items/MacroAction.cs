@@ -41,6 +41,8 @@ public sealed class MacroAction : ConfigurationItem
     public string? InstanceId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NotificationKey { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ResultVariable { get; set; }
 
     [JsonIgnore]
     public string? PluginDisplayName

@@ -14,7 +14,7 @@ internal sealed class ProtectedJsonStore<T>(string directory, byte[] entropy)
 
     public async Task<T?> ReadAsync(string key)
     {
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
             return ReadCore(key);
@@ -29,7 +29,7 @@ internal sealed class ProtectedJsonStore<T>(string directory, byte[] entropy)
     {
         if (string.IsNullOrWhiteSpace(key))
             throw new ArgumentException("L'identifiant de coffre est obligatoire.", nameof(key));
-        await _lock.WaitAsync();
+        await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
             var existing = ReadCore(key);

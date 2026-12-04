@@ -35,8 +35,8 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     public IReadOnlyList<PluginActionDescriptor> Actions { get; } =
     [
         new(GetTokenAction, "Obtenir un jeton Bluelink"),
-        new(GetVehiclesAction, "Bluelink — lister les véhicules"),
-        new(GetEvTripDetailsAction, "Bluelink — obtenir les détails de trajets EV")
+        new(GetVehiclesAction, "Bluelink — lister les véhicules") { SupportsResultVariable = true },
+        new(GetEvTripDetailsAction, "Bluelink — obtenir les détails de trajets EV") { SupportsResultVariable = true }
     ];
 
     public PluginStartupData CreateDefaultStartupConfiguration() =>

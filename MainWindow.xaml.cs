@@ -176,14 +176,17 @@ public partial class MainWindow : Window
 
     private MacroExecutionContext CreateActionContext(
         CancellationToken sessionToken, object? initialResult = null, TriggerEvent? triggerEvent = null,
-        int? logIndentLevel = null)
+        int? logIndentLevel = null, Action<string, LogLevel>? logObserver = null)
     {
         // Un formateur par action : l'état des couleurs ANSI ne doit pas passer d'une action à l'autre.
         var formatter = new AnsiLogFormatter();
         return new MacroExecutionContext(
             sessionToken, initialResult, triggerEvent, logIndentLevel,
             (message, level, indentLevel) => Dispatcher.BeginInvoke(new Action(() =>
-                WriteLog(message, null, formatter, level, LogCategory.Action, indentLevel ?? 1))),
+            {
+                WriteLog(message, null, formatter, level, LogCategory.Action, indentLevel ?? 1);
+                logObserver?.Invoke(message, level);
+            })),
             (name, payload, sourceId) => Dispatcher.BeginInvoke(
                 new Action(() => _ = DispatchEventAsync(name, payload, sessionToken, sourceId))));
     }
@@ -203,11 +206,14 @@ public partial class MainWindow : Window
 
     private sealed class PluginHost(
         MainWindow window, MacroExecutionContext context, string? sourceId = null,
-        PluginActionScope? actionScope = null) : IPluginHost
+        PluginActionScope? actionScope = null, IPluginUserInterface? userInterface = null) : IPluginHost
     {
-        public IPluginUserInterface UserInterface { get; } = new PluginUserInterface(window);
+        public IPluginUserInterface UserInterface { get; } = userInterface ?? new PluginUserInterface(window);
         public string ExpandTemplate(string template) =>
             window.ExpandActionTemplate(template, context.Result, context.Event);
+        public string ExpandSecretHeaderTemplate(string template) =>
+            window.ExpandActionTemplate(template, context.Result, context.Event, allowSecrets: true);
+        public void SetSecret(string name, string value) => window._secretVault.Set(name, value);
         public IIdleTimeProvider IdleTime => window._platform.IdleTime;
         public IMonitorService Monitors => window._platform.Monitors;
         public IHidDeviceService HidDevices => window._platform.HidDevices;
@@ -1960,6 +1966,37 @@ public partial class MainWindow : Window
         e.CanExecute = LogList.SelectedItems.Count > 0;
 
     private void CopyLog_Executed(object sender, ExecutedRoutedEventArgs e) => CopySelectedLogEntries();
+
+    private void LogList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (e.CursorLeft >= 0 && e.CursorTop >= 0 &&
+            LogList.InputHitTest(Mouse.GetPosition(LogList)) is DependencyObject source &&
+            ItemsControl.ContainerFromElement(LogList, source) is ListBoxItem item && !item.IsSelected)
+        {
+            LogList.SelectedItem = item.DataContext;
+        }
+
+        var menu = LogList.ContextMenu;
+        menu.Items.Clear();
+        void Add(string header, RoutedEventHandler handler, bool enabled, string? gesture = null)
+        {
+            var menuItem = new MenuItem { Header = header, IsEnabled = enabled, InputGestureText = gesture };
+            menuItem.Click += handler;
+            menu.Items.Add(menuItem);
+        }
+
+        var selected = LogList.SelectedItems.Count > 0;
+        var selectedEvent = LogList.SelectedItems.Count == 1 &&
+                            LogList.SelectedItem is EventLogEntry { EventName: not null and not "" };
+        Add("Copier la sélection", (_, _) => CopySelectedLogEntries(), selected, "Ctrl+C");
+        Add("Tout sélectionner", (_, _) => LogList.SelectAll(), LogList.Items.Count > 0);
+        menu.Items.Add(new Separator());
+        Add("Copier le nom de l'événement", CopyEventName_Click, selectedEvent);
+        Add("Rejouer l'événement", ReplayEvent_Click, selectedEvent);
+        Add("Ajouter l'événement à la macro", AssignEventName_Click, selectedEvent && _selectedMacro is not null);
+        menu.Items.Add(new Separator());
+        Add("Effacer le journal", ClearLog_Click, _logEntries.Count > 0, "Ctrl+L");
+    }
 
     private void CopySelectedLogEntries()
     {
