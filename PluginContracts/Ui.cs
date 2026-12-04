@@ -22,6 +22,7 @@ public sealed record UiText(string Text) : UiNode;
 public enum UiFieldKind
 {
     Text,
+    Password,
     Integer,
     Boolean,
     Choice,

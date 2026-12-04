@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
+    <InternalsVisibleTo Include="EventGhostDotNet.Core.Tests" />
+    <Compile Include="..\Shared\ProtectedJsonStore.cs" Link="ProtectedJsonStore.cs" />
+  </ItemGroup>
+</Project>

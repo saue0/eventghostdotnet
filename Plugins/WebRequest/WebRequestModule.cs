@@ -1,12 +1,14 @@
 using System.Globalization;
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using EventGhostDotNet.PluginContracts;
 
 namespace EventGhostDotNet.Plugins.WebRequest;
 
-public sealed class WebRequestModule : IPlugin, IAsyncDisposable
+public sealed partial class WebRequestModule : IPlugin, IAsyncDisposable
 {
     private const string SendAction = "Send";
     private const int DefaultTimeoutSeconds = 30;
@@ -101,18 +103,49 @@ public sealed class WebRequestModule : IPlugin, IAsyncDisposable
             throw new InvalidOperationException($"Action WebRequest inconnue : {action.ActionId}");
 
         var settings = ReadSettings(action.Value);
+        settings = settings with
+        {
+            Url = host.ExpandTemplate(settings.Url),
+            Headers = host.ExpandTemplate(settings.Headers),
+            Body = host.ExpandTemplate(settings.Body)
+        };
+        var expandedError = ValidateSettings(settings);
+        if (expandedError is not null)
+            throw new InvalidOperationException(expandedError);
         using var request = BuildRequest(settings);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
 
         try
         {
+            var stopwatch = Stopwatch.StartNew();
+            var endpoint = DescribeEndpoint(request.RequestUri!);
+            var headerNames = request.Headers.Select(header => header.Key)
+                .Concat(request.Content?.Headers.Select(header => header.Key) ?? []);
+            var bodyLength = request.Content is null
+                ? 0
+                : (await request.Content.ReadAsByteArrayAsync(timeout.Token)).Length;
+            host.Log($"WebRequest : {settings.Method} {endpoint} ; en-têtes " +
+                     $"[{string.Join(", ", headerNames)}] ; corps {bodyLength} octet(s).",
+                     LogLevel.Debug);
             using var response = await _httpClient.SendAsync(
                 request, HttpCompletionOption.ResponseContentRead, timeout.Token);
             var content = await response.Content.ReadAsStringAsync(timeout.Token);
-            host.Result = content;
-            host.Log($"Requête {settings.Method} {settings.Url} terminée : {(int)response.StatusCode} " +
+            stopwatch.Stop();
+            try
+            {
+                using var json = JsonDocument.Parse(content);
+                host.Result = json.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                host.Result = content;
+            }
+            host.Log($"Requête {settings.Method} {endpoint} terminée : {(int)response.StatusCode} " +
                      $"({response.StatusCode}).");
+            host.Log($"WebRequest : réponse {(int)response.StatusCode} " +
+                     $"({response.StatusCode}) en {stopwatch.ElapsedMilliseconds} ms ; " +
+                     $"corps {content.Length} caractère(s).", LogLevel.Debug);
             if (!response.IsSuccessStatusCode)
                 throw new HttpRequestException(
                     $"La requête a retourné HTTP {(int)response.StatusCode} ({response.StatusCode}).",
@@ -121,7 +154,8 @@ public sealed class WebRequestModule : IPlugin, IAsyncDisposable
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"La requête Web a dépassé le délai de {settings.TimeoutSeconds} secondes : {settings.Url}");
+                $"La requête Web a dépassé le délai de {settings.TimeoutSeconds} secondes : " +
+                $"{DescribeEndpoint(new Uri(settings.Url))}");
         }
     }
 
@@ -180,6 +214,9 @@ public sealed class WebRequestModule : IPlugin, IAsyncDisposable
         return settings;
     }
 
+    private static string DescribeEndpoint(Uri uri) =>
+        $"{uri.Scheme}://{uri.Authority}{uri.AbsolutePath}";
+
     private static string? ValidateDialog(UiResult result)
     {
         var timeout = result.GetInteger("Timeout");
@@ -196,9 +233,16 @@ public sealed class WebRequestModule : IPlugin, IAsyncDisposable
     {
         if (!SupportedMethods.Contains(settings.Method, StringComparer.OrdinalIgnoreCase))
             return "Choisissez une méthode HTTP valide.";
-        if (!Uri.TryCreate(settings.Url, UriKind.Absolute, out var uri) ||
+        var urlForValidation = TemplateTokenRegex().Replace(settings.Url, "value");
+        if (!Uri.TryCreate(urlForValidation, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            var trimmed = settings.Url.Trim();
+            var token = TemplateTokenRegex().Match(trimmed);
+            if (token.Success && token.Index == 0 && token.Length == trimmed.Length)
+                return null;
             return "Indiquez une URL absolue commençant par http:// ou https://.";
+        }
         if (settings.TimeoutSeconds is < 1 or > 300)
             return "Le délai d'expiration doit être compris entre 1 et 300 secondes.";
         try
@@ -213,6 +257,9 @@ public sealed class WebRequestModule : IPlugin, IAsyncDisposable
         }
         return null;
     }
+
+    [GeneratedRegex(@"\{\{\s*\$eg\.[^{}]+?\s*\}\}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TemplateTokenRegex();
 
     private static IReadOnlyList<(string Name, string Value)> ParseHeaders(string value)
     {

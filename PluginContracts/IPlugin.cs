@@ -59,6 +59,7 @@ public interface IPluginUserInterface
 public interface IPluginHost : IActionContext
 {
     IPluginUserInterface UserInterface { get; }
+    string ExpandTemplate(string template) => template;
 
     /// <summary>Inactivité système, ou <c>null</c> si la plateforme ne l'expose pas.</summary>
     IIdleTimeProvider? IdleTime => null;

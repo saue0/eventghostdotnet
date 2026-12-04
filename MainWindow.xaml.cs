@@ -206,6 +206,8 @@ public partial class MainWindow : Window
         PluginActionScope? actionScope = null) : IPluginHost
     {
         public IPluginUserInterface UserInterface { get; } = new PluginUserInterface(window);
+        public string ExpandTemplate(string template) =>
+            window.ExpandActionTemplate(template, context.Result, context.Event);
         public IIdleTimeProvider IdleTime => window._platform.IdleTime;
         public IMonitorService Monitors => window._platform.Monitors;
         public IHidDeviceService HidDevices => window._platform.HidDevices;

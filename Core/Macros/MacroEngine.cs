@@ -68,9 +68,7 @@ public sealed class MacroEngine(IMacroExecutionHost host)
             var stopAfterJump = false;
             var actionContext = host.CreateContext(
                 actionContextToken ?? cancellationToken,
-                action.Kind is MacroActionKind.If or MacroActionKind.IfJump
-                    ? previousActionResult
-                    : action.Value.Length == 0 ? null : action.Value,
+                previousActionResult,
                 triggerEvent,
                 actionLogIndentLevel);
             try

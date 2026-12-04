@@ -14,7 +14,7 @@ Ce plugin ajoute une action de macro permettant d'envoyer une requête HTTP ou H
 - un corps facultatif encodé en UTF-8 ;
 - un délai d'expiration de 1 à 300 secondes.
 
-Le corps de la réponse est transmis au contexte de la macro comme résultat de l'action. Une réponse HTTP non réussie arrête l'action avec une erreur, mais son corps reste disponible. Les erreurs réseau et les dépassements de délai sont inscrits par le système d'exécution des macros.
+Le corps de la réponse est transmis au contexte de la macro comme résultat de l'action. S'il contient du JSON valide, le résultat conserve sa structure et peut être lu avec `{{$eg.result.chemin}}`, y compris dans PowerShell suivant avec `$eg.Result.chemin`. Une réponse non JSON reste une chaîne. Une réponse HTTP non réussie arrête l'action avec une erreur, mais son corps reste disponible. Les erreurs réseau et les dépassements de délai sont inscrits par le système d'exécution des macros.
 
 ## Prérequis et limites
 

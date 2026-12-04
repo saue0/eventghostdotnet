@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using EventGhostDotNet.PluginContracts;
 using EventGhostDotNet.Plugins.WebRequest;
 using Xunit;
@@ -40,7 +41,60 @@ public sealed class WebRequestModuleTests
                 host, CancellationToken.None));
 
         Assert.Equal("introuvable", host.Result);
-        Assert.Contains("404", host.LogMessages.Single());
+        Assert.Contains(host.LogMessages, message => message.Contains("404"));
+    }
+
+    [Fact]
+    public async Task Execute_convertit_une_reponse_json_en_resultat_structure()
+    {
+        var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"user":{"name":"Alice"},"active":true}""",
+                Encoding.UTF8, "application/json")
+        });
+        await using var module = new WebRequestModule(new HttpClient(handler));
+        var value = """{"Method":"GET","Url":"https://example.test/user","Headers":"","Body":"","TimeoutSeconds":30}""";
+        var host = new Host();
+
+        await module.ExecuteActionAsync(new PluginActionData("Send", value, "https://example.test/user"),
+            host, CancellationToken.None);
+
+        var result = Assert.IsType<JsonElement>(host.Result);
+        Assert.Equal("Alice", result.GetProperty("user").GetProperty("name").GetString());
+        Assert.True(result.GetProperty("active").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Execute_developpe_le_jeton_dans_les_en_tetes()
+    {
+        HttpRequestMessage? sent = null;
+        var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.OK), request =>
+            sent = request);
+        await using var module = new WebRequestModule(new HttpClient(handler));
+        var value = """{"Method":"GET","Url":"https://example.test/me","Headers":"Authorization: Bearer {{$eg.result.accessToken}}","Body":"","TimeoutSeconds":30}""";
+        var host = new Host { Expand = template => template.Replace(
+            "{{$eg.result.accessToken}}", "secret-token", StringComparison.Ordinal) };
+
+        await module.ExecuteActionAsync(new PluginActionData("Send", value, "https://example.test/me"),
+            host, CancellationToken.None);
+
+        Assert.Equal("Bearer secret-token", sent!.Headers.GetValues("Authorization").Single());
+    }
+
+    [Fact]
+    public async Task Execute_developpe_une_url_complete()
+    {
+        HttpRequestMessage? sent = null;
+        var handler = new StubHandler(new HttpResponseMessage(HttpStatusCode.OK), request =>
+            sent = request);
+        await using var module = new WebRequestModule(new HttpClient(handler));
+        var value = """{"Method":"GET","Url":"{{$eg.result.url}}","Headers":"","Body":"","TimeoutSeconds":30}""";
+        var host = new Host { Expand = _ => "https://example.test/from-result" };
+
+        await module.ExecuteActionAsync(new PluginActionData("Send", value, string.Empty),
+            host, CancellationToken.None);
+
+        Assert.Equal("https://example.test/from-result", sent!.RequestUri!.AbsoluteUri);
     }
 
     [Theory]
@@ -73,11 +127,15 @@ public sealed class WebRequestModuleTests
         Assert.Contains("Nom: valeur", ui.Dialog!.Validate!(result));
     }
 
-    private sealed class StubHandler(HttpResponseMessage response) : HttpMessageHandler
+    private sealed class StubHandler(
+        HttpResponseMessage response, Action<HttpRequestMessage>? onRequest = null) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(response);
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onRequest?.Invoke(request);
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class CaptureUi : IPluginUserInterface
@@ -93,7 +151,10 @@ public sealed class WebRequestModuleTests
         public IPluginUserInterface UserInterface => ui ?? new CaptureUi();
         public List<string> LogMessages { get; } = [];
         public object? Result { get; set; }
+        public Func<string, string>? Expand { get; init; }
+        public string ExpandTemplate(string template) => Expand?.Invoke(template) ?? template;
         public void Log(string message) => LogMessages.Add(message);
+        public void Log(string message, LogLevel level) => LogMessages.Add(message);
         public void RaiseEvent(string name, string? payload) { }
         public IReadOnlyList<PluginActionData> GetConfiguredActions(string pluginId) => [];
     }

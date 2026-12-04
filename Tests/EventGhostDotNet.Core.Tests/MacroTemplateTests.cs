@@ -1,3 +1,4 @@
+using System.Text.Json;
 using EventGhostDotNet.Core.Macros;
 using Xunit;
 
@@ -44,5 +45,40 @@ public sealed class MacroTemplateTests
     {
         Assert.Equal("valeur", MacroTemplate.Expand(
             "{{$eg.variable.Ma Variable}}", path => path == "variable.Ma Variable" ? "valeur" : null));
+    }
+
+    [Fact]
+    public void Une_valeur_json_est_lisible_par_propriete()
+    {
+        using var document = JsonDocument.Parse("""{"status":"ok","count":3}""");
+
+        Assert.Equal("ok", MacroValueFormatter.FormatPath(document.RootElement, "status"));
+        Assert.Equal("3", MacroValueFormatter.FormatPath(document.RootElement, "count"));
+    }
+
+    [Fact]
+    public void Les_chemins_json_acceptent_les_objets_et_tableaux()
+    {
+        using var document = JsonDocument.Parse("""{"users":[{"name":"Alice"}]}""");
+
+        Assert.Equal("Alice", MacroValueFormatter.FormatPath(document.RootElement, "users[0].name"));
+        Assert.Null(MacroValueFormatter.FormatPath(document.RootElement, "users[1].name"));
+        Assert.Equal("Alice", MacroValueFormatter.FormatPath(document.RootElement, "USERS[0].NAME"));
+    }
+
+    [Fact]
+    public void Le_chemin_d_une_variable_json_preserve_le_nom_exact()
+    {
+        using var document = JsonDocument.Parse("""{"details":{"city":"Montréal"}}""");
+        var variables = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        {
+            ["profile.with.dot"] = document.RootElement.Clone(),
+            ["profile"] = document.RootElement.Clone()
+        };
+
+        Assert.Equal("""{"details":{"city":"Montréal"}}""",
+            MacroValueFormatter.FormatVariablePath(variables, "profile.with.dot"));
+        Assert.Equal("Montréal",
+            MacroValueFormatter.FormatVariablePath(variables, "profile.with.dot.details.city"));
     }
 }

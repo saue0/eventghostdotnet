@@ -405,6 +405,27 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task Le_contexte_plugin_recoit_le_resultat_de_l_action_precedente()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Plugin");
+        macro.Actions.Add(Action(MacroActionKind.Log, "résultat précédent"));
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.Plugin,
+            PluginId = "Test",
+            ActionId = "Inspect"
+        });
+        host.PluginInitialResult = (result, context) =>
+        {
+            Assert.Equal("résultat précédent", result);
+            context.Result = "fait";
+            return Task.CompletedTask;
+        };
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task PowerShell_et_plugin_sont_executes_par_l_hote()
     {
         var host = new FakeHost();
@@ -514,6 +535,7 @@ public sealed class MacroEngineTests
         public int PluginRuns { get; private set; }
         public int StartupRestarts { get; private set; }
         public Func<MacroExecutionContext, CancellationToken, Task>? PowerShellHandler { get; set; }
+        public Func<object?, MacroExecutionContext, Task>? PluginInitialResult { get; set; }
         public Action<string, string?, string?>? EventRaised { get; set; }
 
         public MacroDefinition AddMacro(string name)
@@ -565,7 +587,7 @@ public sealed class MacroEngineTests
             MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken)
         {
             PluginRuns++;
-            return Task.CompletedTask;
+            return PluginInitialResult?.Invoke(context.Result, context) ?? Task.CompletedTask;
         }
 
         public void ApplySystemActionResult(SystemActionResult result) => SystemResults.Add(result);

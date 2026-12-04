@@ -1422,9 +1422,14 @@ public partial class MainWindow
         var resultMarker = $"{markerPrefix}RESULT:";
         var requestMarker = $"{markerPrefix}REQUEST:";
         var triggerEvent = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(context.Event)));
-        var initialResult = context.Result is string initialValue
-            ? $"[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(initialValue))}'))"
-            : "$null";
+        var initialResult = context.Result switch
+        {
+            string initialValue =>
+                $"[System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{EncodeBase64(initialValue)}'))",
+            JsonElement initialJson =>
+                $"(ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{EncodeBase64(initialJson.GetRawText())}'))))",
+            _ => "$null"
+        };
         var wrappedScript = $$"""
             $__egEventJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{triggerEvent}}'))
             $eg = [pscustomobject]@{ Result = {{initialResult}}; Event = (ConvertFrom-Json -InputObject $__egEventJson) }
@@ -1605,6 +1610,7 @@ public partial class MainWindow
                     throw new JsonException("Le niveau de journal PowerShell est invalide.");
                 context.Log(message, level);
             }
+
             else if (line.StartsWith(eventMarker, StringComparison.Ordinal))
             {
                 using var eventJson = JsonDocument.Parse(DecodePowerShellPayload(line[eventMarker.Length..]));
@@ -1646,6 +1652,9 @@ public partial class MainWindow
             }
         }
     }
+
+    private static string EncodeBase64(string value) =>
+        Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value));
 
     private static string DecodePowerShellPayload(string payload)
     {

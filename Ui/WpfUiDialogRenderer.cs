@@ -446,6 +446,13 @@ internal static class WpfUiDialogRenderer
                     () => comboBox.SelectedValue as string ?? string.Empty,
                     value => comboBox.SelectedValue = value);
             }
+            case UiFieldKind.Password:
+            {
+                var passwordBox = new PasswordBox { Password = field.Value ?? string.Empty };
+                if (onChanged is not null)
+                    passwordBox.PasswordChanged += (_, _) => onChanged();
+                return (passwordBox, () => passwordBox.Password, value => passwordBox.Password = value);
+            }
             case UiFieldKind.Path:
             {
                 var textBox = new TextBox { Text = field.Value ?? string.Empty };

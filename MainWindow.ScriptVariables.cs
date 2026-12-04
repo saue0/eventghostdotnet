@@ -21,7 +21,9 @@ public partial class MainWindow
         var remainder = separator < 0 ? string.Empty : path[(separator + 1)..];
 
         if (string.Equals(root, "result", StringComparison.OrdinalIgnoreCase))
-            return MacroValueFormatter.Format(previousResult) ?? string.Empty;
+            return remainder.Length == 0
+                ? MacroValueFormatter.Format(previousResult) ?? string.Empty
+                : MacroValueFormatter.FormatPath(previousResult, remainder) ?? string.Empty;
 
         if (string.Equals(root, "event", StringComparison.OrdinalIgnoreCase))
         {
@@ -42,9 +44,7 @@ public partial class MainWindow
             if (remainder.Length == 0)
                 return null;
             lock (_scriptVariablesLock)
-                return _scriptVariables.TryGetValue(remainder, out var value)
-                    ? MacroValueFormatter.Format(value) ?? string.Empty
-                    : string.Empty;
+                return MacroValueFormatter.FormatVariablePath(_scriptVariables, remainder) ?? string.Empty;
         }
 
         return null;

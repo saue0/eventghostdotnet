@@ -455,6 +455,13 @@ public static class AvaloniaUiDialogRenderer
                         : string.Empty,
                     value => comboBox.SelectedIndex = IndexOfChoice(choices, value));
             }
+            case UiFieldKind.Password:
+            {
+                var textBox = new TextBox { Text = field.Value ?? string.Empty, PasswordChar = '•' };
+                if (onChanged is not null)
+                    textBox.TextChanged += (_, _) => onChanged();
+                return (textBox, () => textBox.Text ?? string.Empty, value => textBox.Text = value);
+            }
             case UiFieldKind.Path:
             {
                 var textBox = new TextBox { Text = field.Value ?? string.Empty };

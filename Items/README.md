@@ -37,11 +37,12 @@ Les actions **Journaliser**, **Afficher un message**, **Afficher une notificatio
 | Jeton | Valeur |
 | --- | --- |
 | `{{$eg.result}}` | Résultat de l’action précédente (vide s’il n’y en a pas). |
+| `{{$eg.result.chemin}}` | Propriété d’un résultat JSON. Les objets imbriqués et indices de tableau sont acceptés, par exemple `{{$eg.result.utilisateurs[0].nom}}`. Une valeur absente donne du texte vide. |
 | `{{$eg.event.name}}` | Nom de l’événement déclencheur. |
 | `{{$eg.event.payload}}` | Payload de l’événement déclencheur. |
 | `{{$eg.event.sourceId}}` | Source de l’événement déclencheur. |
 | `{{$eg.event}}` | Événement déclencheur complet, au format JSON. |
-| `{{$eg.variable.Nom}}` | Variable de session définie par `$eg.SetVariable` (nom sensible à la casse). |
+| `{{$eg.variable.Nom}}` | Variable de session définie par `$eg.SetVariable` (nom sensible à la casse). Si sa valeur est un objet JSON, un chemin est accepté, par exemple `{{$eg.variable.Configuration.serveur.nom}}`. |
 
 Un jeton inconnu est laissé tel quel ; une valeur absente est remplacée par du texte vide. Les jetons peuvent être entourés d’espaces et `$eg` ne tient pas compte de la casse. Pour **Ouvrir une URL**, le texte est développé avant la validation : l’URL finale doit commencer par `http://` ou `https://`. La clé de remplacement d’une notification est développée de la même manière. Les actions **If** et **If / Jump / Else Jump** développent également ces jetons dans « Valeur à tester » (vide = résultat précédent) et « Valeur attendue », ce qui permet par exemple de comparer `{{$eg.result}}` à `{{$eg.variable.Nom}}`.
 
