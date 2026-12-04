@@ -59,7 +59,6 @@ public partial class MainWindow : IMacroExecutionHost
         {
             Content = "Fermer",
             IsDefault = true,
-            IsCancel = true,
             MinWidth = 90,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right
         };
@@ -76,6 +75,14 @@ public partial class MainWindow : IMacroExecutionHost
             Padding = new Thickness(16)
         };
         close.Click += (_, _) => dialog.Close();
+        dialog.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Escape)
+            {
+                e.Handled = true;
+                dialog.Close();
+            }
+        };
         dialog.Content = new System.Windows.Controls.DockPanel
         {
             Children =
@@ -85,7 +92,7 @@ public partial class MainWindow : IMacroExecutionHost
             }
         };
         System.Windows.Controls.DockPanel.SetDock(close, System.Windows.Controls.Dock.Bottom);
-        dialog.ShowDialog();
+        dialog.Show();
     }
 
     bool IMacroExecutionHost.AskYesNo(string title, string message) =>

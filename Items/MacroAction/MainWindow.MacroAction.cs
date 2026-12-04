@@ -367,6 +367,13 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12)
         });
+        var formatJson = new CheckBox
+        {
+            Content = "Formater le message en JSON",
+            IsChecked = existing?.FormatJson ?? false,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        panel.Children.Add(formatJson);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button { Content = "Enregistrer", IsDefault = true };
@@ -389,7 +396,8 @@ public partial class MainWindow
             {
                 Kind = MacroActionKind.ShowMessage,
                 Value = message.Text,
-                Target = existing?.Target ?? string.Empty
+                Target = existing?.Target ?? string.Empty,
+                FormatJson = formatJson.IsChecked == true
             }
             : null;
     }

@@ -1,4 +1,7 @@
 using EventGhostDotNet.Core.Plugins;
+using EventGhostDotNet.Plugins.Bluelink;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using Xunit;
 
 namespace EventGhostDotNet.Core.Tests;
@@ -117,6 +120,35 @@ public sealed class PluginManifestTests : IDisposable
     public void Dossier_absent_retourne_une_liste_vide()
     {
         Assert.Empty(PluginManifest.ResolveAssemblyPaths(Path.Combine(_directory, "absent")));
+    }
+
+    [Fact]
+    public void Plugins_peuvent_etre_decharges_et_recharges()
+    {
+        var path = Path.Combine(_directory, "Bluelink.dll");
+        File.Copy(typeof(BluelinkModule).Assembly.Location, path);
+        File.WriteAllText(Path.Combine(_directory, PluginManifest.FileName), "Bluelink.dll");
+        var loader = new PluginLoader();
+        var messages = new List<string>();
+        void Log(string message, EventGhostDotNet.PluginContracts.LogLevel _) => messages.Add(message);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            loader.Load(_directory, Log, _ => true);
+            DisposePlugin(loader);
+            loader.UnloadAll(Log);
+            Assert.Empty(loader.Plugins);
+        }
+
+        Assert.Equal(2, messages.Count(message => message == "Contextes de chargement des plugins déchargés."));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DisposePlugin(PluginLoader loader)
+    {
+        var plugin = Assert.Single(loader.Plugins);
+        Assert.True(AssemblyLoadContext.GetLoadContext(plugin.GetType().Assembly)!.IsCollectible);
+        plugin.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 
     private void CreateFile(string relativePath)

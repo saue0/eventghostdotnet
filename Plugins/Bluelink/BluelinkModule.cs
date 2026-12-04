@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,17 +18,22 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     private const string GetTokenAction = "GetAccessToken";
     private const string GetVehiclesAction = "GetVehicles";
     private const string GetEvTripDetailsAction = "GetEvTripDetails";
+    private static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromMinutes(1);
     private readonly HttpClient _httpClient;
     private readonly BluelinkSecretStore _secrets;
+    private readonly TimeProvider _clock;
     private readonly Dictionary<string, BluelinkSettings> _settings = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _tokenLocks = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> RequestLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> RetryTimes = new(StringComparer.OrdinalIgnoreCase);
 
     public BluelinkModule() : this(new HttpClient(), new BluelinkSecretStore()) { }
 
-    internal BluelinkModule(HttpClient httpClient, BluelinkSecretStore secrets)
+    internal BluelinkModule(HttpClient httpClient, BluelinkSecretStore secrets, TimeProvider? clock = null)
     {
         _httpClient = httpClient;
         _secrets = secrets;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public string Id => "BluelinkCanada";
@@ -46,6 +53,9 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     public PluginStartupData? ConfigureStartup(PluginStartupData? existing, IPluginHost host)
     {
         var settings = ReadSettings(existing?.Value);
+        var existingSecrets = existing is null
+            ? null
+            : _secrets.ReadAsync(existing.InstanceId).GetAwaiter().GetResult();
         var dialog = new UiDialog(
             existing is null ? "Ajouter un compte Bluelink" : "Modifier le compte Bluelink",
             [
@@ -54,19 +64,20 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
                 new UiField("ClientId", "Client ID :", UiFieldKind.Text, settings.ClientId),
                 new UiField("ClientSecret", "Client secret (vide = valeur actuelle ou valeur intégrée) :",
                     UiFieldKind.Password),
-                new UiField("Username", "Courriel :"),
+                new UiField("Username", "Courriel (vide = conserver) :", UiFieldKind.Text,
+                    existingSecrets?.Username),
                 new UiField("Password", "Mot de passe (vide = conserver) :", UiFieldKind.Password),
                 new UiField("Offset", "Décalage UTC du compte (-5, -4, etc.) :", UiFieldKind.Text,
                     settings.Offset),
                 new UiField("Timeout", "Délai HTTP (secondes) :", UiFieldKind.Integer,
                     settings.TimeoutSeconds.ToString(CultureInfo.InvariantCulture))
-            ], existing is null ? "Ajouter" : "Enregistrer", ValidateDialog);
+            ], existing is null ? "Ajouter" : "Enregistrer",
+            result => ValidateDialog(result, existingSecrets));
         var values = host.UserInterface.ShowDialog(dialog);
         if (values is null)
             return null;
 
         var instanceId = existing?.InstanceId ?? Guid.NewGuid().ToString();
-        var existingSecrets = _secrets.ReadAsync(instanceId).GetAwaiter().GetResult();
         var username = values.Get("Username")?.Trim();
         var password = values.Get("Password");
         var clientSecret = values.Get("ClientSecret");
@@ -78,21 +89,32 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
             clientSecret = existingSecrets?.ClientSecret ?? DefaultClientSecret;
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
             throw new InvalidOperationException("Le courriel et le mot de passe Bluelink sont obligatoires.");
-        _secrets.UpdateAsync(instanceId, old =>
-            (old ?? new BluelinkSecrets(
-                username!, password!, clientSecret!, NewDeviceId())) with
-            {
-                Username = username!,
-                Password = password!,
-                ClientSecret = clientSecret!
-            }).GetAwaiter().GetResult();
-
         var updated = new BluelinkSettings(
             values.Get("Name")?.Trim() ?? string.Empty,
             NormalizeBaseUrl(values.Get("BaseUrl") ?? string.Empty),
             values.Get("ClientId")?.Trim() ?? string.Empty,
             values.Get("Offset")?.Trim() ?? "-5",
             values.GetInteger("Timeout") ?? 30);
+        _secrets.UpdateAsync(instanceId, old =>
+        {
+            var credentialsChanged = old is not null &&
+                (!string.Equals(old.Username, username, StringComparison.Ordinal) ||
+                 !string.Equals(old.Password, password, StringComparison.Ordinal) ||
+                 !string.Equals(old.ClientSecret, clientSecret, StringComparison.Ordinal) ||
+                 !string.Equals(settings.BaseUrl, updated.BaseUrl, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(settings.ClientId, updated.ClientId, StringComparison.Ordinal));
+            var secrets = (old ?? new BluelinkSecrets(
+                username!, password!, clientSecret!, NewDeviceId())) with
+            {
+                Username = username!,
+                Password = password!,
+                ClientSecret = clientSecret!
+            };
+            return credentialsChanged
+                ? secrets with { AccessToken = null, RefreshToken = null, ExpiresAt = null }
+                : secrets;
+        }).GetAwaiter().GetResult();
+
         return new PluginStartupData(ConfigurationId, instanceId,
             JsonSerializer.Serialize(updated, BluelinkJson.Options), instanceId);
     }
@@ -369,10 +391,39 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         string? accessToken = null, string? vehicleId = null)
     {
         var uri = new Uri($"https://{settings.BaseUrl}/tods/api/{path}");
+        var gate = RequestLocks.GetOrAdd(uri.Authority, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var retryAt = RetryTimes.GetValueOrDefault(uri.Authority);
+            if (retryAt > _clock.GetUtcNow())
+                throw RateLimitWarning(settings.Name, retryAt, false);
+            var stored = await _secrets.ReadRateLimitAsync(uri.Authority);
+            if (stored is not null && stored.RetryAt > retryAt)
+            {
+                retryAt = stored.RetryAt;
+                RetryTimes[uri.Authority] = retryAt;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (retryAt > _clock.GetUtcNow())
+                throw RateLimitWarning(settings.Name, retryAt, false);
+
+            return await SendRequestAsync(settings, secrets, uri, body, host, cancellationToken, accessToken, vehicleId);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<JsonElement> SendRequestAsync(
+        BluelinkSettings settings, BluelinkSecrets secrets, Uri uri, object? body,
+        IPluginHost host, CancellationToken cancellationToken, string? accessToken, string? vehicleId)
+    {
         var json = body is null ? null : JsonSerializer.Serialize(body, BluelinkJson.Options);
         using var request = new HttpRequestMessage(HttpMethod.Post, uri)
         {
-            Content = json is null ? null : new StringContent(json, Encoding.UTF8, "application/json")
+            Content = new StringContent(json ?? string.Empty, Encoding.UTF8, "application/json")
         };
         AddHeader(request, "User-Agent", "okhttp/4.12.0");
         AddHeader(request, "Accept-Encoding", "gzip, deflate");
@@ -389,15 +440,37 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         var stopwatch = Stopwatch.StartNew();
         host.Log($"Bluelink « {settings.Name} » : POST {DescribeEndpoint(uri)} ; " +
                  $"corps {(json is null ? 0 : Encoding.UTF8.GetByteCount(json))} octet(s), " +
+                 $"jeton={(string.IsNullOrWhiteSpace(accessToken) ? "absent" : "présent")}, " +
+                 $"véhicule={(string.IsNullOrWhiteSpace(vehicleId) ? "absent" : "présent")} ; " +
                  "en-têtes sensibles masqués.",
             LogLevel.Debug);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
-        using var response = await _httpClient.SendAsync(request, timeout.Token);
-        var responseBody = await response.Content.ReadAsStringAsync(timeout.Token);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            stopwatch.Stop();
+            var now = _clock.GetUtcNow();
+            var retry = response.Headers.RetryAfter;
+            var delay = retry?.Delta ?? (retry?.Date is { } date
+                ? date - (response.Headers.Date ?? now)
+                : TimeSpan.Zero);
+            var defaultDelay = delay <= TimeSpan.Zero;
+            if (defaultDelay)
+                delay = DefaultRetryDelay;
+            var retryAt = delay > DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
+            RetryTimes[uri.Authority] = retryAt;
+            var stored = await _secrets.UpdateRateLimitAsync(uri.Authority, retryAt);
+            if (stored is not null && stored.RetryAt > retryAt)
+                RetryTimes[uri.Authority] = retryAt = stored.RetryAt;
+            host.Log($"Bluelink « {settings.Name} » : réponse HTTP 429 en {stopwatch.ElapsedMilliseconds} ms ; " +
+                     $"HTTP/{response.Version} ; CF-Ray={CloudflareRay(response)}.", LogLevel.Debug);
+            throw RateLimitWarning(settings.Name, retryAt, defaultDelay);
+        }
+        var responseBody = await ReadResponseBodyAsync(response.Content, timeout.Token);
         stopwatch.Stop();
         host.Log($"Bluelink « {settings.Name} » : réponse {(int)response.StatusCode} " +
-                 $"({response.ReasonPhrase ?? "sans raison"}) en {stopwatch.ElapsedMilliseconds} ms ; " +
+                 $"({response.StatusCode}) en {stopwatch.ElapsedMilliseconds} ms ; " +
                  $"corps {responseBody.Length} caractère(s).", LogLevel.Debug);
 
         try
@@ -417,11 +490,112 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         }
         catch (JsonException exception)
         {
+            host.Log($"Bluelink « {settings.Name} » : diagnostic réponse non JSON : " +
+                     DescribeNonJsonResponse(response, uri, responseBody), LogLevel.Debug);
+            var cloudflare = IsCloudflare(response);
             throw new InvalidOperationException(
                 $"Bluelink a retourné une réponse non JSON (HTTP {(int)response.StatusCode}). " +
-                $"Serveur={response.Headers.Server}, Cloudflare={response.Headers.TryGetValues("CF-Ray", out var rays) && rays.Any()};",
+                $"Serveur={(cloudflare ? "cloudflare" : response.Headers.Server.Count == 0 ? "absent" : "autre")}, " +
+                $"Cloudflare={cloudflare}.",
                 exception);
         }
+    }
+
+    private static PluginActionWarningException RateLimitWarning(
+        string name, DateTimeOffset retryAt, bool defaultDelay) =>
+        new($"Bluelink « {name} » : limite de requêtes HTTP 429 ; aucun nouvel appel avant " +
+            $"{retryAt.ToLocalTime():yyyy-MM-dd HH:mm:ss zzz}" +
+            (defaultDelay ? " (délai par défaut de 60 secondes)." : "."));
+
+    private static async Task<string> ReadResponseBodyAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        var encodings = content.Headers.ContentEncoding;
+        if (encodings.Count == 0 || encodings.Any(encoding =>
+                !encoding.Equals("gzip", StringComparison.OrdinalIgnoreCase) &&
+                !encoding.Equals("deflate", StringComparison.OrdinalIgnoreCase) &&
+                !encoding.Equals("identity", StringComparison.OrdinalIgnoreCase)))
+            return await content.ReadAsStringAsync(cancellationToken);
+
+        Stream decoded = await content.ReadAsStreamAsync(cancellationToken);
+        foreach (var encoding in encodings.Reverse())
+        {
+            if (encoding.Equals("gzip", StringComparison.OrdinalIgnoreCase))
+                decoded = new GZipStream(decoded, CompressionMode.Decompress);
+            else if (encoding.Equals("deflate", StringComparison.OrdinalIgnoreCase))
+                decoded = new ZLibStream(decoded, CompressionMode.Decompress);
+        }
+        using var decodedContent = new StreamContent(decoded);
+        decodedContent.Headers.ContentType = content.Headers.ContentType;
+        return await decodedContent.ReadAsStringAsync(cancellationToken);
+    }
+
+    private static string DescribeNonJsonResponse(HttpResponseMessage response, Uri requestUri, string body)
+    {
+        var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        var contentType = mediaType switch
+        {
+            null => "absent",
+            "text/html" or "text/plain" or "application/json" or "application/octet-stream" => mediaType,
+            _ => "autre"
+        };
+        var encodings = response.Content.Headers.ContentEncoding
+            .Select(encoding => encoding.ToLowerInvariant() switch
+            {
+                "gzip" => "gzip",
+                "deflate" => "deflate",
+                "br" => "br",
+                "identity" => "identity",
+                _ => "autre"
+            }).Distinct().ToArray();
+        var contentEncoding = encodings.Length == 0 ? "absent" : string.Join(", ", encodings);
+        var ray = CloudflareRay(response);
+        var mitigation = response.Headers.TryGetValues("cf-mitigated", out var mitigations)
+            ? mitigations.Any(value => string.Equals(value.Trim(), "challenge", StringComparison.OrdinalIgnoreCase))
+                ? "challenge" : "autre"
+            : "absent";
+        var retry = response.Headers.RetryAfter;
+        var retryAfter = retry?.Delta is { } delay
+            ? $"{delay.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s"
+            : retry?.Date is { } date ? date.ToString("R", CultureInfo.InvariantCulture) : "absent";
+        var finalUri = response.RequestMessage?.RequestUri;
+        var redirected = finalUri is null ? "inconnue" : finalUri == requestUri ? "non" : "oui";
+        var hostChanged = finalUri is null ? "inconnu" :
+            string.Equals(finalUri.Host, requestUri.Host, StringComparison.OrdinalIgnoreCase) ? "non" : "oui";
+        var sample = body.AsSpan(0, Math.Min(body.Length, 16_384));
+        var html = sample.Contains("<html", StringComparison.OrdinalIgnoreCase) ||
+                   sample.Contains("<!doctype html", StringComparison.OrdinalIgnoreCase);
+        var challenge = sample.Contains("cf-chl-", StringComparison.OrdinalIgnoreCase) ||
+                        sample.Contains("<title>Just a moment", StringComparison.OrdinalIgnoreCase);
+        var blocked1020 = sample.Contains("error code 1020", StringComparison.OrdinalIgnoreCase) ||
+                          sample.Contains("cf-error-code\">1020", StringComparison.OrdinalIgnoreCase);
+        var blockedPage = sample.Contains("sorry, you have been blocked", StringComparison.OrdinalIgnoreCase) ||
+                          sample.Contains("why have i been blocked", StringComparison.OrdinalIgnoreCase) ||
+                          sample.Contains("attention required! | cloudflare", StringComparison.OrdinalIgnoreCase);
+        return $"HTTP/{response.Version} ; Content-Type={contentType} ; Content-Encoding={contentEncoding} ; " +
+               $"Retry-After={retryAfter} ; redirection={redirected} ; hôte changé={hostChanged} ; " +
+               $"Cloudflare={IsCloudflare(response)} ; CF-Ray={ray} ; cf-mitigated={mitigation} ; " +
+               $"HTML={html} ; indices challenge={challenge} ; indice blocage 1020={blocked1020} ; " +
+               $"indice page de blocage={blockedPage}.";
+    }
+
+    private static bool IsCloudflare(HttpResponseMessage response) =>
+        response.Headers.Contains("CF-Ray") ||
+        response.Headers.Server.Any(product =>
+            string.Equals(product.Product?.Name, "cloudflare", StringComparison.OrdinalIgnoreCase));
+
+    private static string CloudflareRay(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("CF-Ray", out var values))
+            return "absent";
+        var rays = values.Take(2).ToArray();
+        if (rays.Length != 1 || rays[0].Length > 41)
+            return "présent (masqué)";
+        var parts = rays[0].Split('-');
+        return parts.Length == 2 && parts[0].Length is >= 16 and <= 32 &&
+               parts[0].All(Uri.IsHexDigit) && parts[1].Length is >= 3 and <= 8 &&
+               parts[1].All(char.IsAsciiLetterOrDigit)
+            ? rays[0]
+            : "présent (masqué)";
     }
 
     private async Task SaveTokensAsync(string instanceId, BluelinkSecrets secrets) =>
@@ -531,14 +705,26 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
                ?? DefaultSettings();
     }
 
-    private static string? ValidateDialog(UiResult result)
+    private static string? ValidateDialog(UiResult result, BluelinkSecrets? existingSecrets)
     {
         var baseUrl = NormalizeBaseUrl(result.Get("BaseUrl") ?? string.Empty);
-        return Uri.TryCreate($"https://{baseUrl}", UriKind.Absolute, out _)
-            ? result.GetInteger("Timeout") is >= 1 and <= 300
-                ? null
-                : "Le délai doit être compris entre 1 et 300 secondes."
-            : "Le serveur doit être un nom d'hôte valide.";
+        if (!Uri.TryCreate($"https://{baseUrl}", UriKind.Absolute, out var uri) ||
+            string.IsNullOrEmpty(uri.Host) || uri.AbsolutePath != "/" ||
+            !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+            return "Le serveur doit être un nom d'hôte valide.";
+        if (string.IsNullOrWhiteSpace(result.Get("Name")))
+            return "Le nom du compte Bluelink est obligatoire.";
+        if (string.IsNullOrWhiteSpace(result.Get("ClientId")))
+            return "Le Client ID Bluelink est obligatoire.";
+        if ((string.IsNullOrWhiteSpace(result.Get("Username")) &&
+             string.IsNullOrWhiteSpace(existingSecrets?.Username)) ||
+            (string.IsNullOrWhiteSpace(result.Get("Password")) &&
+             string.IsNullOrWhiteSpace(existingSecrets?.Password)))
+            return "Le courriel et le mot de passe Bluelink sont obligatoires.";
+        return result.GetInteger("Timeout") is >= 1 and <= 300
+            ? null
+            : "Le délai doit être compris entre 1 et 300 secondes.";
     }
 
     private static string NormalizeBaseUrl(string value) =>

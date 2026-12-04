@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using System.Security;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using EventGhostDotNet.PluginContracts;
 
@@ -14,6 +15,11 @@ namespace EventGhostDotNet.Core.Macros;
 public sealed class MacroEngine(IMacroExecutionHost host)
 {
     public const int MaximumLogIndentLevel = 64;
+    private static readonly JsonSerializerOptions DisplayJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
 
     public async Task ExecuteAsync(
         MacroDefinition macro, CancellationToken cancellationToken, int callDepth = 0, Guid? onlyActionId = null,
@@ -90,8 +96,22 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                     case MacroActionKind.ShowMessage:
                         var message = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
                         actionContext.Result = message;
-                        host.ShowMessage(macro.Name, message);
-                        actionContext.Log($"Message affiché ({message.Length} caractère(s)).");
+                        var displayMessage = message;
+                        if (action.FormatJson)
+                        {
+                            try
+                            {
+                                using var json = JsonDocument.Parse(message);
+                                displayMessage = JsonSerializer.Serialize(json.RootElement, DisplayJsonOptions);
+                            }
+                            catch (JsonException)
+                            {
+                                actionContext.Log("Le message n'est pas un JSON valide ; affichage du texte original.",
+                                    LogLevel.Warning);
+                            }
+                        }
+                        host.ShowMessage(macro.Name, displayMessage);
+                        actionContext.Log($"Message affiché ({displayMessage.Length} caractère(s)).");
                         break;
                     case MacroActionKind.Notify:
                         if (string.IsNullOrWhiteSpace(action.Value))
@@ -251,6 +271,11 @@ public sealed class MacroEngine(IMacroExecutionHost host)
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 break;
+            }
+            catch (PluginActionWarningException exception) when (action.Kind == MacroActionKind.Plugin)
+            {
+                actionContext.Log($"Action interrompue dans « {macro.Name} » : {exception.Message}", LogLevel.Warning);
+                actionContext.Result = null;
             }
             catch (Exception exception) when (action.Kind == MacroActionKind.Plugin ||
                                                exception is InvalidOperationException or IOException or JsonException or

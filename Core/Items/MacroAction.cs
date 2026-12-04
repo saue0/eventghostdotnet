@@ -35,6 +35,8 @@ public sealed class MacroAction : ConfigurationItem
     public bool UnlimitedExecution { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool UseWindowsPowerShell { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FormatJson { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public LogLevel? LogLevel { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

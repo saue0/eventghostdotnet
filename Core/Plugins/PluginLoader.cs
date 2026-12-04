@@ -7,7 +7,7 @@ namespace EventGhostDotNet.Core.Plugins;
 
 public sealed class PluginLoader
 {
-    private sealed class PluginLoadContext(string path) : AssemblyLoadContext
+    private sealed class PluginLoadContext(string path) : AssemblyLoadContext(path, isCollectible: true)
     {
         private readonly AssemblyDependencyResolver _resolver = new(path);
 

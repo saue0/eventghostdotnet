@@ -447,6 +447,73 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task Message_formate_le_json_apres_expansion_sans_modifier_le_resultat()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("JSON");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin });
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.ShowMessage, Value = "{{$eg.result}}", FormatJson = true
+        });
+        macro.Actions.Add(Action(MacroActionKind.Log, "{{$eg.result}}"));
+        var result = JsonSerializer.SerializeToElement(new { nom = "été", valeurs = new[] { 1, 2 } });
+        host.PluginInitialResult = (_, context) =>
+        {
+            context.Result = result;
+            return Task.CompletedTask;
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        var displayed = Assert.Single(host.Messages).Message;
+        Assert.Contains('\n', displayed);
+        Assert.Contains("\"nom\": \"été\"", displayed);
+        using var parsed = JsonDocument.Parse(displayed);
+        Assert.Equal(2, parsed.RootElement.GetProperty("valeurs").GetArrayLength());
+        Assert.Equal(result.GetRawText(), host.ActionLogs.Last());
+        Assert.Empty(host.Warnings);
+    }
+
+    [Fact]
+    public async Task Message_json_invalide_affiche_le_texte_et_signale_un_avertissement()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("JSON invalide");
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.ShowMessage, Value = "{invalide", FormatJson = true });
+        macro.Actions.Add(Action(MacroActionKind.Log, "{{$eg.result}}"));
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("{invalide", Assert.Single(host.Messages).Message);
+        Assert.Contains(host.Warnings, warning => warning.Contains("JSON valide"));
+        Assert.Equal("{invalide", host.ActionLogs.Last());
+        Assert.DoesNotContain(host.Logs, log => log.Level == LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task Message_sans_option_conserve_le_json_compact()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Texte");
+        macro.Actions.Add(Action(MacroActionKind.ShowMessage, """{"valeur":1}"""));
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Equal("""{"valeur":1}""", Assert.Single(host.Messages).Message);
+        Assert.Empty(host.Warnings);
+    }
+
+    [Fact]
+    public void Option_json_est_persistante_et_desactivee_pour_les_anciennes_actions()
+    {
+        var action = new MacroAction { Kind = MacroActionKind.ShowMessage, FormatJson = true };
+        var restored = JsonSerializer.Deserialize<MacroAction>(JsonSerializer.Serialize(action));
+        Assert.True(restored!.FormatJson);
+        Assert.False(JsonSerializer.Deserialize<MacroAction>("""{"Kind":3}""")!.FormatJson);
+    }
+
+    [Fact]
     public async Task Le_contexte_plugin_recoit_le_resultat_de_l_action_precedente()
     {
         var host = new FakeHost();
@@ -557,6 +624,29 @@ public sealed class MacroEngineTests
 
         Assert.Equal("ancien", host.Variables["Reponse"].GetString());
         Assert.Contains(host.Logs, log => log.Level == LogLevel.Error && log.Message.Contains("échec"));
+    }
+
+    [Fact]
+    public async Task Un_avertissement_plugin_efface_le_resultat_sans_modifier_la_variable()
+    {
+        var host = new FakeHost();
+        host.Variables["Reponse"] = JsonSerializer.SerializeToElement("ancien");
+        var macro = host.AddMacro("Limite");
+        macro.Actions.Add(Action(MacroActionKind.Log, "précédent"));
+        macro.Actions.Add(new MacroAction { Kind = MacroActionKind.Plugin, ResultVariable = "Reponse" });
+        macro.Actions.Add(Action(MacroActionKind.Log, "résultat : {{$eg.result}}"));
+        host.PluginInitialResult = (_, context) =>
+        {
+            context.Result = "invalide";
+            throw new PluginActionWarningException("HTTP 429");
+        };
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Contains(host.Logs, log => log.Level == LogLevel.Warning && log.Message.Contains("HTTP 429"));
+        Assert.DoesNotContain(host.Logs, log => log.Level == LogLevel.Error);
+        Assert.Contains("résultat : ", host.ActionLogs);
+        Assert.Equal("ancien", host.Variables["Reponse"].GetString());
     }
 
     [Fact]

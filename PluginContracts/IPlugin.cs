@@ -21,6 +21,9 @@ public enum LogLevel
     Error
 }
 
+/// <summary>Signale une action non exécutée dont l'échec doit être journalisé en avertissement.</summary>
+public sealed class PluginActionWarningException(string message) : Exception(message);
+
 public interface IActionContext
 {
     object? Result
