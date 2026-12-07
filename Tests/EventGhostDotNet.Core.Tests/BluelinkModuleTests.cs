@@ -201,6 +201,42 @@ public sealed class BluelinkModuleTests
     }
 
     [Fact]
+    public async Task L_action_etat_du_vehicule_appelle_lstvhclsts_avec_le_vehicle_id()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");
+        try
+        {
+            var secrets = new BluelinkSecretStore(directory);
+            await secrets.UpdateAsync("account", _ =>
+                new BluelinkSecrets(
+                    "user@example.test", "password-secret", "client-secret", "stable-device",
+                    "access-secret", "refresh-secret", DateTimeOffset.UtcNow.AddHours(1)));
+            var handler = new StubHandler(
+                """{"responseHeader":{"responseCode":0},"result":{"odometer":{"value":12345}}}""");
+            await using var module = new BluelinkModule(new HttpClient(handler), secrets);
+            var host = new Host();
+            await StartAccount(module, host, "mybluelink.ca");
+
+            await module.ExecuteActionAsync(
+                new PluginActionData("GetVehicleStatus", "vehicle-1234", "account"),
+                host, CancellationToken.None);
+
+            Assert.Contains(module.Actions, action =>
+                action.Id == "GetVehicleStatus" && action.SupportsResultVariable);
+            Assert.Equal("https://mybluelink.ca/tods/api/lstvhclsts", handler.RequestUri?.AbsoluteUri);
+            Assert.Equal("access-secret", handler.Header("accessToken"));
+            Assert.Equal("vehicle-1234", handler.Header("vehicleId"));
+            Assert.Equal(12345, Assert.IsType<JsonElement>(host.Result)
+                .GetProperty("result").GetProperty("odometer").GetProperty("value").GetInt32());
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Une_erreur_7999_est_signalee_avec_la_description_du_serveur()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");

@@ -52,6 +52,16 @@ Le champ accepte les jetons de macro, par exemple `{{$eg.variable.vehicules.resu
 
 L'action **Bluelink — lister les véhicules** appelle `vhcllst` et retourne la liste complète. Elle permet de relever le `vehicleId` lorsque le compte contient plusieurs véhicules.
 
+## État du véhicule
+
+L'action **Bluelink — obtenir l'état du véhicule** appelle :
+
+```text
+POST https://mybluelink.ca/tods/api/lstvhclsts
+```
+
+Elle utilise le même paramètre `Vehicle ID` que l'action des trajets EV : un identifiant explicite, un jeton de macro ou, si le champ est vide, l'unique véhicule du compte détecté via `vhcllst`. La réponse JSON est placée dans `$eg.Result`.
+
 ### Refus `7999`
 
 Le code `errorCode=7999` (`responseCode=1`) est le refus générique du serveur Hyundai : « your request could not be processed ». Il ne signale pas un format de requête invalide — l'appel reprend les en-têtes et l'URL de l'application officielle — mais un véhicule qui n'expose pas les trajets EV (non électrique, service absent de l'application Bluelink ou abonnement inactif) ou un service momentanément indisponible. Le message d'erreur reprend la description du serveur et invite à vérifier le `Vehicle ID` avant de réessayer. Un `Vehicle ID` absent de la réponse de `vhcllst`, ou des trajets jamais affichés dans l'application mobile, produisent le même refus.

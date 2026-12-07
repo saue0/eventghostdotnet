@@ -18,6 +18,7 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     private const string ConfigurationId = "BluelinkCanada";
     private const string GetTokenAction = "GetAccessToken";
     private const string GetVehiclesAction = "GetVehicles";
+    private const string GetVehicleStatusAction = "GetVehicleStatus";
     private const string GetEvTripDetailsAction = "GetEvTripDetails";
     private static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromMinutes(1);
     private HttpClient _httpClient;
@@ -56,6 +57,7 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     [
         new(GetTokenAction, "Obtenir un jeton Bluelink"),
         new(GetVehiclesAction, "Bluelink — lister les véhicules") { SupportsResultVariable = true },
+        new(GetVehicleStatusAction, "Bluelink — obtenir l'état du véhicule") { SupportsResultVariable = true },
         new(GetEvTripDetailsAction, "Bluelink — obtenir les détails de trajets EV") { SupportsResultVariable = true }
     ];
 
@@ -162,6 +164,8 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     {
         GetTokenAction => $"Bluelink — obtenir le jeton « {DescribeAccount(action.Target)} »",
         GetVehiclesAction => $"Bluelink — lister les véhicules « {DescribeAccount(action.Target)} »",
+        GetVehicleStatusAction =>
+            $"Bluelink — état du véhicule « {DescribeAccount(action.Target)} » (véhicule {MaskIdentifier(action.Value)})",
         GetEvTripDetailsAction =>
             $"Bluelink — détails EV « {DescribeAccount(action.Target)} » (véhicule {MaskIdentifier(action.Value)})",
         _ => throw new InvalidOperationException($"Action Bluelink inconnue : {action.ActionId}")
@@ -173,7 +177,8 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         if (!_settings.TryGetValue(action.Target, out var settings))
             throw new InvalidOperationException("Le compte Bluelink de cette action n'est pas démarré.");
 
-        var vehicleId = action.ActionId == GetEvTripDetailsAction
+        var requiresVehicle = action.ActionId is GetVehicleStatusAction or GetEvTripDetailsAction;
+        var vehicleId = requiresVehicle
             ? ExpandVehicleId(action.Value, host)
             : string.Empty;
 
@@ -210,7 +215,7 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
             return;
         }
 
-        if (action.ActionId != GetEvTripDetailsAction)
+        if (!requiresVehicle)
             throw new InvalidOperationException($"Action Bluelink inconnue : {action.ActionId}");
         var secrets = await _secrets.ReadAsync(action.Target)
             ?? throw new InvalidOperationException("Les identifiants Bluelink ne sont pas configurés.");
@@ -223,17 +228,23 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
             host.Log($"Bluelink « {settings.Name} » : véhicule unique sélectionné automatiquement.",
                 LogLevel.Debug);
         }
-        var response = await PostAsync(settings, secrets, "alerts/maintenance/evTripDetails",
+        var endpoint = action.ActionId == GetVehicleStatusAction
+            ? "lstvhclsts"
+            : "alerts/maintenance/evTripDetails";
+        var response = await PostAsync(settings, secrets, endpoint,
             body: null, host, cancellationToken, token.AccessToken, vehicleId);
-        ThrowIfFailed(response);
+        ThrowIfFailed(response, action.ActionId == GetEvTripDetailsAction);
         host.Result = response;
-        host.Log($"Détails EV Bluelink « {settings.Name} » récupérés " +
-                 $"({GetTripCount(response)} trajet(s)).");
+        if (action.ActionId == GetVehicleStatusAction)
+            host.Log($"État du véhicule Bluelink « {settings.Name} » récupéré.");
+        else
+            host.Log($"Détails EV Bluelink « {settings.Name} » récupérés " +
+                     $"({GetTripCount(response)} trajet(s)).");
     }
 
     public bool IsInstanceConfiguration(string actionId) => actionId == ConfigurationId;
     public bool RequiresInstance(string actionId) =>
-        actionId is GetTokenAction or GetVehiclesAction or GetEvTripDetailsAction;
+        actionId is GetTokenAction or GetVehiclesAction or GetVehicleStatusAction or GetEvTripDetailsAction;
     public string GetInstanceName(PluginActionData configuration) =>
         ReadSettings(configuration.Value).Name;
     public bool MatchesInstance(PluginActionData action, PluginActionData configuration) =>
@@ -246,9 +257,12 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     {
         if (actionId is GetTokenAction or GetVehiclesAction)
             return new PluginActionData(actionId, string.Empty, configuration.Target);
-        if (actionId != GetEvTripDetailsAction)
+        if (actionId is not (GetVehicleStatusAction or GetEvTripDetailsAction))
             throw new InvalidOperationException($"Action Bluelink inconnue : {actionId}");
-        var dialog = new UiDialog("Bluelink — détails de trajets EV",
+        var title = actionId == GetVehicleStatusAction
+            ? "Bluelink — état du véhicule"
+            : "Bluelink — détails de trajets EV";
+        var dialog = new UiDialog(title,
             [
                 new UiText("L'identifiant interne du véhicule est disponible dans la réponse de vhcllst."),
                 new UiField("VehicleId", "Vehicle ID (vide = seul véhicule) :", UiFieldKind.Text,
@@ -744,14 +758,14 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         new(secrets.AccessToken!, secrets.ExpiresAt!.Value,
             !string.IsNullOrWhiteSpace(secrets.RefreshToken));
 
-    private static void ThrowIfFailed(JsonElement response)
+    private static void ThrowIfFailed(JsonElement response, bool evTripDetails = false)
     {
         if (IsSuccess(response))
             return;
         var responseCode = TryResponseCode(response) ?? "absent";
         var errorCode = TryErrorCode(response) ?? "absent";
         var description = TryErrorDescription(response) is { } text ? $" « {text} »" : string.Empty;
-        if (string.Equals(errorCode, "7999", StringComparison.Ordinal))
+        if (string.Equals(errorCode, "7999", StringComparison.Ordinal) && evTripDetails)
             throw new InvalidOperationException(
                 $"Bluelink a refusé l'appel (responseCode={responseCode}, errorCode=7999).{description} " +
                 "Ce code est un refus générique du serveur : le véhicule n'expose pas les trajets EV " +

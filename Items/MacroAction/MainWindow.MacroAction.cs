@@ -131,6 +131,8 @@ public partial class MainWindow
             return PromptForIfJumpAction(existing, sourceMacro);
         if (kind is MacroActionKind.Jump or MacroActionKind.If)
             return PromptForFlowAction(kind, existing, sourceMacro);
+        if (kind is MacroActionKind.Delay or MacroActionKind.OpenUrl or MacroActionKind.Beep or MacroActionKind.Stop)
+            return PromptForBasicAction(kind, existing);
         if (SystemActionExecutor.IsTargetedSystemAction(kind))
             return PromptForSystemAction(kind, existing);
         if (kind == MacroActionKind.AskYesNo)
@@ -140,44 +142,120 @@ public partial class MainWindow
         if (kind == MacroActionKind.ShowMessage)
             return PromptForMessageAction(existing);
 
-        var isEditing = existing is not null;
-        var value = kind switch
+        return null;
+    }
+
+    private MacroAction? PromptForBasicAction(MacroActionKind kind, MacroAction? existing)
+    {
+        var title = kind switch
         {
-            MacroActionKind.Delay => PromptForText(isEditing ? "Modifier l'action d'attente" : "Action d'attente",
-                "Durée en millisecondes (0 à 600000) :", existing?.Value ?? "1000"),
-            MacroActionKind.OpenUrl => PromptForText(isEditing ? "Modifier l'action d'ouverture d'URL" : "Action d'ouverture d'URL",
-                "URL HTTP ou HTTPS :", existing?.Value ?? "https://"),
-            MacroActionKind.Beep => existing?.Value ?? string.Empty,
-            MacroActionKind.Stop => string.Empty,
-            _ => null
+            MacroActionKind.Delay => existing is null ? "Action d'attente" : "Modifier l'action d'attente",
+            MacroActionKind.OpenUrl => existing is null ? "Action d'ouverture d'URL" : "Modifier l'action d'ouverture d'URL",
+            MacroActionKind.Beep => existing is null ? "Émettre un signal sonore" : "Modifier le signal sonore",
+            MacroActionKind.Stop => existing is null ? "Arrêter la macro" : "Modifier l'arrêt de macro",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
-
-        if (value is null)
-            return null;
-
-        if (kind == MacroActionKind.Delay &&
-            (!int.TryParse(value, out var milliseconds) || milliseconds is < 0 or > 600000))
+        var dialog = new Window
         {
-            MessageBox.Show(this, "La durée doit être un nombre entier compris entre 0 et 600000.", "Durée invalide",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return null;
+            Title = title,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize
+        };
+        var panel = new StackPanel { Width = 440 };
+        var name = AddActionNameField(panel, existing);
+        TextBox? value = null;
+        if (kind is MacroActionKind.Delay or MacroActionKind.OpenUrl)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = kind == MacroActionKind.Delay
+                    ? "Durée en millisecondes (0 à 600000) :"
+                    : "URL HTTP ou HTTPS :",
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+            value = new TextBox
+            {
+                Text = existing?.Value ?? (kind == MacroActionKind.Delay ? "1000" : "https://"),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            panel.Children.Add(value);
         }
 
-        if (kind == MacroActionKind.OpenUrl &&
-            (!Uri.TryCreate(MacroTemplate.Expand(value, _ => "x"), UriKind.Absolute, out var uri) ||
-             uri.Scheme is not ("http" or "https")))
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
+        var save = new Button { Content = "Enregistrer", IsDefault = true };
+        save.Click += (_, _) =>
         {
-            MessageBox.Show(this, "Saisissez une URL absolue commençant par http:// ou https://.", "URL invalide",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
-            return null;
-        }
-
-        return new MacroAction
-        {
-            Kind = kind,
-            Value = value,
-            Target = existing?.Target ?? string.Empty
+            if (kind == MacroActionKind.Delay &&
+                (!int.TryParse(value?.Text, out var milliseconds) || milliseconds is < 0 or > 600000))
+            {
+                MessageBox.Show(dialog, "La durée doit être un nombre entier compris entre 0 et 600000.",
+                    "Durée invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (kind == MacroActionKind.OpenUrl &&
+                (!Uri.TryCreate(MacroTemplate.Expand(value?.Text ?? string.Empty, _ => "x"), UriKind.Absolute, out var uri) ||
+                 uri.Scheme is not ("http" or "https")))
+            {
+                MessageBox.Show(dialog, "Saisissez une URL absolue commençant par http:// ou https://.",
+                    "URL invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            dialog.DialogResult = true;
         };
+        buttons.Children.Add(save);
+        SetActionDialogContent(dialog, panel, buttons);
+
+        return dialog.ShowDialog() == true
+            ? new MacroAction
+            {
+                Kind = kind,
+                Name = ReadActionName(name.Text),
+                Value = value?.Text ?? string.Empty,
+                Target = existing?.Target ?? string.Empty
+            }
+            : null;
+    }
+
+    private static TextBox AddActionNameField(System.Windows.Controls.Panel panel, MacroAction? existing)
+    {
+        var field = new TextBox
+        {
+            Text = existing?.Name ?? string.Empty,
+            Padding = new Thickness(6),
+            MinWidth = 200
+        };
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        if (panel is DockPanel)
+            DockPanel.SetDock(row, Dock.Top);
+        row.Children.Add(new TextBlock
+        {
+            Text = "Nom de l'action (facultatif) :",
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+        row.Children.Add(field);
+        panel.Children.Add(row);
+        return field;
+    }
+
+    private static string? ReadActionName(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static void SetActionDialogContent(Window dialog, FrameworkElement fields, StackPanel buttons)
+    {
+        buttons.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        var layout = new DockPanel { Margin = new Thickness(16) };
+        layout.Children.Add(buttons);
+        layout.Children.Add(fields);
+        dialog.Content = layout;
     }
 
     private static TextBox AddResultVariableField(StackPanel panel, MacroAction? existing)
@@ -207,10 +285,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 440 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock { Text = "Question :", Margin = new Thickness(0, 0, 0, 5) });
         var question = new TextBox
         {
@@ -240,13 +318,13 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         return dialog.ShowDialog() == true
             ? new MacroAction
             {
-                Kind = MacroActionKind.AskYesNo, Value = question.Text, Target = title.Text,
+                Kind = MacroActionKind.AskYesNo, Name = ReadActionName(name.Text),
+                Value = question.Text, Target = title.Text,
                 ResultVariable = ReadResultVariable(resultVariable.Text)
             }
             : null;
@@ -260,10 +338,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 460 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock { Text = "Titre (facultatif) :", Margin = new Thickness(0, 0, 0, 5) });
         var title = new TextBox
         {
@@ -320,13 +398,13 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         return dialog.ShowDialog() == true
             ? new MacroAction
             {
                 Kind = MacroActionKind.Notify,
+                Name = ReadActionName(name.Text),
                 Value = message.Text,
                 Target = title.Text.Trim(),
                 NotificationKey = string.IsNullOrWhiteSpace(notificationKey.Text)
@@ -343,37 +421,50 @@ public partial class MainWindow
             Title = existing is null ? "Action de message" : "Modifier l'action de message",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            Width = 520,
+            Height = 440,
+            MinWidth = 440,
+            MinHeight = 360,
+            ResizeMode = ResizeMode.CanResize
         };
-        var panel = new StackPanel { Width = 460 };
-        panel.Children.Add(new TextBlock { Text = "Message à afficher :", Margin = new Thickness(0, 0, 0, 5) });
+        var panel = new DockPanel();
+        var name = AddActionNameField(panel, existing);
+        var messageLabel = new TextBlock
+        {
+            Text = "Message à afficher :",
+            Margin = new Thickness(0, 0, 0, 5)
+        };
+        DockPanel.SetDock(messageLabel, Dock.Top);
+        panel.Children.Add(messageLabel);
         var message = new TextBox
         {
             Text = existing?.Value ?? string.Empty,
             Padding = new Thickness(6),
-            Height = 110,
+            MinHeight = 110,
             AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
+            TextWrapping = TextWrapping.NoWrap,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Margin = new Thickness(0, 0, 0, 6)
         };
-        panel.Children.Add(message);
-        panel.Children.Add(new TextBlock
+        var hint = new TextBlock
         {
             Text = TemplateVariableHint,
             Foreground = EventGhostDotNet.Theme.AppTheme.GetBrush("MutedTextBrush", Brushes.Gray),
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12)
-        });
+        };
         var formatJson = new CheckBox
         {
             Content = "Formater le message en JSON",
             IsChecked = existing?.FormatJson ?? false,
-            Margin = new Thickness(0, 0, 0, 12)
+            Margin = new Thickness(0, 12, 0, 0)
         };
+        DockPanel.SetDock(formatJson, Dock.Bottom);
         panel.Children.Add(formatJson);
+        DockPanel.SetDock(hint, Dock.Bottom);
+        panel.Children.Add(hint);
+        panel.Children.Add(message);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button { Content = "Enregistrer", IsDefault = true };
@@ -388,13 +479,13 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         return dialog.ShowDialog() == true
             ? new MacroAction
             {
                 Kind = MacroActionKind.ShowMessage,
+                Name = ReadActionName(name.Text),
                 Value = message.Text,
                 Target = existing?.Target ?? string.Empty,
                 FormatJson = formatJson.IsChecked == true
@@ -412,10 +503,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 440 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock { Text = "Texte à ajouter au journal :", Margin = new Thickness(0, 0, 0, 5) });
         var message = new TextBox
         {
@@ -454,14 +545,14 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         if (dialog.ShowDialog() != true || selector.SelectedItem is not LogLevelChoice selected)
             return null;
         return new MacroAction
         {
             Kind = MacroActionKind.Log,
+            Name = ReadActionName(name.Text),
             Value = message.Text,
             Target = existing?.Target ?? string.Empty,
             LogLevel = selected.Level == LogLevel.Information ? null : selected.Level
@@ -476,10 +567,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 440 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock { Text = "Valeur source :", Margin = new Thickness(0, 0, 0, 5) });
         var sourceKind = new ComboBox
         {
@@ -525,12 +616,12 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
         return dialog.ShowDialog() == true
             ? new MacroAction
             {
                 Kind = MacroActionKind.CopyVariable,
+                Name = ReadActionName(name.Text),
                 Value = sourceKind.SelectedIndex == 0 ? string.Empty : source.Text,
                 Target = destination.Text
             }
@@ -545,10 +636,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 440 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock { Text = "Nom de l'événement :", Margin = new Thickness(0, 0, 0, 5) });
         var eventName = new TextBox
         {
@@ -578,14 +669,14 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
         if (dialog.ShowDialog() != true)
             return null;
 
         return new MacroAction
         {
             Kind = MacroActionKind.RaiseEvent,
+            Name = ReadActionName(name.Text),
             Target = eventName.Text.Trim(),
             Value = payload.Text
         };
@@ -599,10 +690,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 560 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock { Text = "Élément cible :", Margin = new Thickness(0, 0, 0, 5) });
         var choices = GetActivationTargetChoices();
         ActivationTargetKind? existingKind = existing?.Kind is MacroActionKind.ActivateItem or MacroActionKind.DeactivateItem
@@ -632,8 +723,7 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
         if (dialog.ShowDialog() != true || selector.SelectedItem is not ActivationTargetChoice selected)
             return null;
 
@@ -641,6 +731,7 @@ public partial class MainWindow
         {
             Kind = kind is MacroActionKind.EnableMacro or MacroActionKind.EnableAction or MacroActionKind.ActivateItem
                 ? MacroActionKind.ActivateItem : MacroActionKind.DeactivateItem,
+            Name = ReadActionName(name.Text),
             ActivationTarget = selected.Kind,
             Target = selected.Target,
             Value = selected.Value
@@ -700,10 +791,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 480 };
+        var name = AddActionNameField(panel, existing);
         ComboBox? modeSelector = null;
         ComboBox? macroSelector = null;
         ComboBox? actionSelector = null;
@@ -837,8 +928,7 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         if (dialog.ShowDialog() != true)
             return null;
@@ -850,6 +940,7 @@ public partial class MainWindow
             return new MacroAction
             {
                 Kind = kind,
+                Name = ReadActionName(name.Text),
                 IfComparison = comparison,
                 IfLeft = string.IsNullOrWhiteSpace(ifLeftValue?.Text) ? null : ifLeftValue.Text,
                 Value = comparisonValue?.Text ?? string.Empty,
@@ -864,6 +955,7 @@ public partial class MainWindow
         return new MacroAction
         {
             Kind = kind,
+            Name = ReadActionName(name.Text),
             JumpMode = selectedMode,
             Target = selectedMode == JumpMode.GotoAction ? string.Empty : selectedMacro!.Macro.Id.ToString(),
             Value = selectedMode == JumpMode.GotoAction ? selectedAction!.Action.Id.ToString() : string.Empty
@@ -878,10 +970,10 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 540 };
+        var name = AddActionNameField(panel, existing);
         panel.Children.Add(new TextBlock
         {
             Text = "Valeur à tester (vide = résultat de l'action précédente) :",
@@ -1046,8 +1138,7 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         if (dialog.ShowDialog() != true)
             return null;
@@ -1065,6 +1156,7 @@ public partial class MainWindow
         return new MacroAction
         {
             Kind = MacroActionKind.IfJump,
+            Name = ReadActionName(name.Text),
             IfComparison = comparison,
             IfLeft = string.IsNullOrWhiteSpace(ifLeftValue.Text) ? null : ifLeftValue.Text,
             ResultVariable = ReadResultVariable(resultVariable.Text),
@@ -1228,6 +1320,43 @@ public partial class MainWindow
         WriteLog($"Action supprimée de « {macro.Name} ».");
     }
 
+    private sealed class ActionNamePluginUserInterface(IPluginUserInterface inner, string? initialName)
+        : IPluginUserInterface
+    {
+        private const string FieldKey = "__EventGhostDotNet_ActionName";
+        public string? Name { get; private set; } = initialName;
+
+        public UiResult? ShowDialog(UiDialog dialog)
+        {
+            if (dialog.Body.OfType<UiField>().Any(field => field.Key == FieldKey))
+                throw new InvalidOperationException("Le dialogue du plugin utilise un nom de champ réservé.");
+            var extended = dialog with
+            {
+                Body = [new UiField(FieldKey, "Nom de l'action (facultatif) :", Value: Name), .. dialog.Body],
+                Action = dialog.Action is null
+                    ? null
+                    : dialog.Action with
+                    {
+                        Run = values => dialog.Action.Run(
+                            values.Where(pair => pair.Key != FieldKey)
+                                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal))
+                    }
+            };
+            var result = inner.ShowDialog(extended);
+            if (result is null)
+                return null;
+
+            Name = ReadActionName(result.Get(FieldKey));
+            var values = result.Values
+                .Where(pair => pair.Key != FieldKey)
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            return new UiResult(values, result.Collections);
+        }
+
+        public void ShowMessage(string message, string title) => inner.ShowMessage(message, title);
+        public bool Confirm(string message, string title) => inner.Confirm(message, title);
+    }
+
     private sealed class ResultVariablePluginUserInterface(IPluginUserInterface inner, string? initialValue)
         : IPluginUserInterface
     {
@@ -1273,7 +1402,11 @@ public partial class MainWindow
             var variableUi = supportsResultVariable
                 ? new ResultVariablePluginUserInterface(new PluginUserInterface(this), existing?.ResultVariable)
                 : null;
-            var host = new PluginHost(this, CreateActionContext(_sessionCancellation.Token), userInterface: variableUi);
+            IPluginUserInterface pluginUi = variableUi is not null
+                ? variableUi
+                : new PluginUserInterface(this);
+            var actionNameUi = new ActionNamePluginUserInterface(pluginUi, existing?.Name);
+            var host = new PluginHost(this, CreateActionContext(_sessionCancellation.Token), userInterface: actionNameUi);
             var provider = plugin as IPluginInstanceProvider;
             instanceId = existing?.InstanceId ?? instanceId;
             PluginActionData? data;
@@ -1304,6 +1437,7 @@ public partial class MainWindow
                 Value = data.Value,
                 Target = data.Target,
                 InstanceId = instanceId,
+                Name = actionNameUi.Name,
                 ResultVariable = variableUi?.ResultVariable ?? (supportsResultVariable ? null : existing?.ResultVariable),
                 PluginDisplayName = plugin.DescribeAction(data)
             };
@@ -1445,7 +1579,7 @@ public partial class MainWindow
         panel.Children.Add(warning);
         var nameLabel = new TextBlock
         {
-            Text = "Nom de l'action :",
+            Text = "Nom de l'action (facultatif) :",
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
         };
@@ -1484,13 +1618,6 @@ public partial class MainWindow
         };
         add.Click += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(name.Text))
-            {
-                MessageBox.Show(dialog, "Saisissez un nom pour l'action.", "Nom requis",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                name.Focus();
-                return;
-            }
             if (string.IsNullOrWhiteSpace(editor.Text))
             {
                 MessageBox.Show(dialog, "Le script ne peut pas être vide.", "Script vide",
@@ -1640,7 +1767,7 @@ public partial class MainWindow
             ? new MacroAction
             {
                 Kind = MacroActionKind.PowerShell,
-                Name = name.Text.Trim(),
+                Name = ReadActionName(name.Text),
                 Value = editor.Text,
                 Target = existing?.Target ?? string.Empty,
                 ResultVariable = ReadResultVariable(resultVariable.Text),

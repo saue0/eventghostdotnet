@@ -18,12 +18,12 @@ Les actions système sont proposées lors de l’ajout d’une action à une mac
 | **Journaliser** | Écrit un message dans le journal. Le niveau peut être `Debug`, `Information`, `Warning` ou `Error`. |
 | **Attendre** | Suspend la séquence pendant une durée en millisecondes, de 0 à 600 000. |
 | **Signal sonore** | Émet le signal sonore Windows. |
-| **Afficher un message** | Affiche une boîte de dialogue avec un message. |
+| **Afficher un message** | Affiche une boîte de dialogue avec un message. Le champ multiligne dispose de barres de défilement horizontale et verticale ; la fenêtre peut être redimensionnée. |
 | **Afficher une notification** | Affiche une notification dans le coin inférieur droit de l’écran, sans boîte de dialogue. Le titre est facultatif (nom de la macro par défaut). Une clé de remplacement facultative met à jour la notification existante de même clé. |
 | **Question Oui/Non** | Pose une question ; le résultat transmis à l’action suivante est `Oui` ou `Non`. |
 | **Arrêter la macro** | Termine la séquence en cours. |
 | **Ouvrir une URL** | Ouvre une URL `http` ou `https` dans le navigateur par défaut. |
-| **Script PowerShell** | Exécute un script PowerShell sous un nom obligatoire, affiché dans l’arbre et le journal à la place de la première ligne du script. Le contexte `$eg` permet notamment de journaliser, de définir un résultat et de déclencher un événement. Le bouton **Tester** exécute le texte courant avec les variables réelles de la session, sans événement ni résultat précédent ; ses effets sont réels. Son journal apparaît dans l’éditeur et la fermeture de celui-ci annule le test. |
+| **Script PowerShell** | Exécute un script PowerShell. Le nom facultatif de l’action apparaît dans l’arbre et le journal après le préfixe « Script PowerShell : » ; sans nom, la première ligne du script est affichée. Le contexte `$eg` permet notamment de journaliser, de définir un résultat et de déclencher un événement. Le bouton **Tester** exécute le texte courant avec les variables réelles de la session, sans événement ni résultat précédent ; ses effets sont réels. Son journal apparaît dans l’éditeur et la fermeture de celui-ci annule le test. |
 | **Copier vers une variable** | Copie le résultat de l'action précédente ou une variable de session dans une autre variable de session, sans modifier le résultat transmis à l'action suivante. La valeur JSON conserve sa structure. |
 | **Déclencher un événement** | Émet un nom d’événement et un payload facultatif. Le payload accepte les variables. Les macros associées à cet événement sont déclenchées. |
 | **Activer un élément** / **Désactiver un élément** | Active ou désactive un groupe, une macro, un événement, une action ou un démarrage de plugin. |
@@ -32,6 +32,14 @@ Les actions système sont proposées lors de l’ajout d’une action à une mac
 | **If / Jump / Else Jump** | Compare le résultat de l’action précédente puis applique la branche « Si vrai » ou « Sinon » : sauter à une action de la macro courante, sauter à une autre macro (exécutée puis arrêt de la macro courante), continuer à l’action suivante ou arrêter la macro. |
 
 Les branches « Si vrai » et « Sinon » de **If / Jump / Else Jump** choisissent chacune leur mode indépendamment. Un saut vers une action reste dans la macro courante ; un saut vers une macro est conservé lors d’un copier/coller ou d’un déplacement de l’action, et la duplication d’une macro remappe la cible vers la copie lorsqu’elle désignait la macro dupliquée.
+
+### Conventions visuelles des dialogues d’action
+
+- Placer le champ facultatif **Nom de l'action** en premier dans le formulaire, sur une ligne horizontale : libellé aligné au centre verticalement, espacement de 8 px avant le champ et 12 px sous la ligne. Les messages d'avertissement ou de contexte indispensables peuvent rester au-dessus.
+- Garder une marge extérieure uniforme de 16 px entre le contenu du formulaire et les bords de la fenêtre.
+- Garder les boutons en bas à droite, après les champs : marge supérieure de 12 px, actions secondaires puis **Annuler**, et bouton principal en dernier (à droite). Pour un dialogue qui peut grandir ou contient un éditeur, ancrer ce groupe en bas afin qu'il reste visible.
+- Conserver environ 12 px entre les champs ou groupes de champs. Les fenêtres d'action standard utilisent une largeur de contenu adaptée au formulaire et restent non redimensionnables si tout leur contenu tient à l'écran.
+- Prendre `PromptForScript` comme référence pour l'ordre général du contenu ; utiliser `AddActionNameField` pour la ligne du nom et `SetActionDialogContent` pour placer les boutons dans un pied de formulaire ancré en bas.
 
 Pour conserver une réponse WebRequest, indiquez `Reponse` dans le champ facultatif « Enregistrer le résultat dans une variable », ou placez **Copier vers une variable** après la requête. Les actions suivantes peuvent utiliser `{{$eg.variable.Reponse.code}}` et `{{$eg.variable.Reponse.body}}`, ou `$eg.Variable.Reponse` dans un script PowerShell. La destination est remplacée après réussite ; une action désactivée, annulée ou en erreur ne la modifie pas. Les variables sont partagées entre macros et disparaissent à la fermeture de l'application.
 

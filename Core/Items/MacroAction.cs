@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using EventGhostDotNet.Core.Macros;
 using EventGhostDotNet.PluginContracts;
 
 namespace EventGhostDotNet;
@@ -6,6 +7,7 @@ namespace EventGhostDotNet;
 public sealed class MacroAction : ConfigurationItem
 {
     private bool _isEnabled = true;
+    private string? _name;
     private string? _systemDisplayName;
     private string? _pluginDisplayName;
 
@@ -26,7 +28,17 @@ public sealed class MacroAction : ConfigurationItem
     public string Value { get; set; } = string.Empty;
     public string Target { get; set; } = string.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Name { get; set; }
+    public string? Name
+    {
+        get => _name;
+        set
+        {
+            if (_name == value)
+                return;
+            _name = value;
+            NotifyChanged(nameof(DisplayName));
+        }
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ActivationTargetKind? ActivationTarget { get; set; }
     public string PluginId { get; set; } = string.Empty;
@@ -75,30 +87,41 @@ public sealed class MacroAction : ConfigurationItem
     [JsonIgnore]
     public string DisplayName => Kind switch
     {
-        MacroActionKind.Log => $"Journaliser : {Value}",
-        MacroActionKind.Delay => $"Attendre : {Value} ms",
-        MacroActionKind.Beep => "Émettre un signal sonore",
-        MacroActionKind.RaiseEvent => $"Déclencher l'événement : {Target}",
-        MacroActionKind.ShowMessage => $"Afficher un message : {Value}",
-        MacroActionKind.Notify => $"Afficher une notification : {Value.Split(['\r', '\n'], 2)[0]}",
-        MacroActionKind.AskYesNo => $"Question Oui/Non : {Value}",
-        MacroActionKind.Stop => "Arrêter la macro",
-        MacroActionKind.OpenUrl => $"Ouvrir l'URL : {Value}",
-        MacroActionKind.PowerShell => $"Script PowerShell : {(string.IsNullOrWhiteSpace(Name) ? Value.Split(['\r', '\n'], 2)[0] : Name)}",
-        MacroActionKind.CopyVariable => $"Copier {(Value.Length == 0 ? "le résultat" : $"« {Value} »")} vers « {Target} »",
-        MacroActionKind.DisplayInputSource => $"Entrée écran : {Target} → {Value}",
-        MacroActionKind.LogitechStart => $"Logitech — démarrer l'écoute : {Value}",
-        MacroActionKind.LogitechChangeHost => $"Logitech — changer d'hôte : {Value}",
-        MacroActionKind.LogitechSendRaw => $"Logitech — envoyer HID : {Value}",
-        MacroActionKind.Plugin => PluginDisplayName ?? $"{PluginId} — {ActionId} : {Value}",
+        MacroActionKind.Log => DisplayNameWithName("Journaliser", $"Journaliser : {Value}"),
+        MacroActionKind.Delay => DisplayNameWithName("Attendre", $"Attendre : {Value} ms"),
+        MacroActionKind.Beep => DisplayNameWithName("Émettre un signal sonore", "Émettre un signal sonore"),
+        MacroActionKind.RaiseEvent => DisplayNameWithName("Déclencher l'événement", $"Déclencher l'événement : {Target}"),
+        MacroActionKind.ShowMessage => DisplayNameWithName("Afficher un message", $"Afficher un message : {Value}"),
+        MacroActionKind.Notify => DisplayNameWithName("Afficher une notification",
+            $"Afficher une notification : {Value.Split(['\r', '\n'], 2)[0]}"),
+        MacroActionKind.AskYesNo => DisplayNameWithName("Question Oui/Non", $"Question Oui/Non : {Value}"),
+        MacroActionKind.Stop => DisplayNameWithName("Arrêter la macro", "Arrêter la macro"),
+        MacroActionKind.OpenUrl => DisplayNameWithName("Ouvrir l'URL", $"Ouvrir l'URL : {Value}"),
+        MacroActionKind.PowerShell => DisplayNameWithName("Script PowerShell", Value.Split(['\r', '\n'], 2)[0]),
+        MacroActionKind.CopyVariable => DisplayNameWithName("Copier",
+            $"Copier {(Value.Length == 0 ? "le résultat" : $"« {Value} »")} vers « {Target} »"),
+        MacroActionKind.DisplayInputSource => DisplayNameWithName("Entrée écran", $"Entrée écran : {Target} → {Value}"),
+        MacroActionKind.LogitechStart => DisplayNameWithName("Logitech — démarrer l'écoute",
+            $"Logitech — démarrer l'écoute : {Value}"),
+        MacroActionKind.LogitechChangeHost => DisplayNameWithName("Logitech — changer d'hôte",
+            $"Logitech — changer d'hôte : {Value}"),
+        MacroActionKind.LogitechSendRaw => DisplayNameWithName("Logitech — envoyer HID",
+            $"Logitech — envoyer HID : {Value}"),
+        MacroActionKind.Plugin => DisplayNameWithName($"{PluginId} — {ActionId}",
+            PluginDisplayName ?? $"{PluginId} — {ActionId} : {Value}"),
         MacroActionKind.EnableMacro or MacroActionKind.DisableMacro or
         MacroActionKind.EnableAction or MacroActionKind.DisableAction or
         MacroActionKind.ActivateItem or MacroActionKind.DeactivateItem =>
-            SystemDisplayName ?? "Action système : cible indisponible",
+            DisplayNameWithName(SystemActionExecutor.SystemActionName(Kind),
+                SystemDisplayName ?? "Action système : cible indisponible"),
         MacroActionKind.Jump or MacroActionKind.If or MacroActionKind.IfJump =>
-            SystemDisplayName ?? "Branchement système : configuration indisponible",
-        _ => Kind.ToString()
+            DisplayNameWithName(SystemActionExecutor.SystemActionName(Kind),
+                SystemDisplayName ?? "Branchement système : configuration indisponible"),
+        _ => DisplayNameWithName(Kind.ToString(), Kind.ToString())
     };
+
+    private string DisplayNameWithName(string prefix, string fallback) =>
+        string.IsNullOrWhiteSpace(Name) ? fallback : $"{prefix} : {Name}";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JumpMode? JumpMode { get; set; }
