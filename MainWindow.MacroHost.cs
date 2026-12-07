@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using EventGhostDotNet.Core.Macros;
 using EventGhostDotNet.PluginContracts;
+using EventGhostDotNet.Ui;
 using MessageBox = System.Windows.MessageBox;
 
 namespace EventGhostDotNet;
@@ -32,47 +34,105 @@ public partial class MainWindow : IMacroExecutionHost
         CancellationToken sessionToken, object? initialResult, TriggerEvent? triggerEvent, int? logIndentLevel) =>
         CreateActionContext(sessionToken, initialResult, triggerEvent, logIndentLevel);
 
-    void IMacroExecutionHost.ShowMessage(string title, string message) =>
-        ShowActionMessage(title, message);
+    Task IMacroExecutionHost.ShowMessageAsync(string title, string message, CancellationToken cancellationToken) =>
+        ShowActionMessageAsync(this, title, message, cancellationToken);
 
-    private void ShowActionMessage(string title, string message)
+    internal static async Task ShowActionMessageAsync(
+        Window owner, string title, string message, CancellationToken cancellationToken)
     {
-        if (!Dispatcher.CheckAccess())
+        if (!owner.Dispatcher.CheckAccess())
         {
-            Dispatcher.Invoke(() => ShowActionMessage(title, message));
+            await owner.Dispatcher.InvokeAsync(
+                () => ShowActionMessageAsync(owner, title, message, cancellationToken)).Task.Unwrap();
             return;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        var dialog = CreateActionMessageWindow(owner, title, message);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnClosed(object? sender, EventArgs args) => closed.TrySetResult();
+        dialog.Closed += OnClosed;
+        owner.Closed += OnClosed;
+        try
+        {
+            dialog.Show();
+            using var registration = cancellationToken.Register(() =>
+                owner.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!closed.Task.IsCompleted)
+                        dialog.Close();
+                })));
+            await closed.Task;
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            dialog.Closed -= OnClosed;
+            owner.Closed -= OnClosed;
+        }
+    }
+
+    internal static Window CreateActionMessageWindow(Window? owner, string title, string message)
+    {
         var content = new System.Windows.Controls.TextBox
         {
             Text = message,
             IsReadOnly = true,
             AcceptsReturn = true,
-            TextWrapping = System.Windows.TextWrapping.Wrap,
+            TextWrapping = System.Windows.TextWrapping.NoWrap,
             VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-            BorderThickness = new Thickness(0),
-            Margin = new Thickness(0, 0, 0, 12),
-            Padding = new Thickness(2)
+            Margin = new Thickness(0),
+            Padding = new Thickness(6)
         };
+        var jsonTree = JsonMessageView.TryCreate(message);
         var close = new System.Windows.Controls.Button
         {
             Content = "Fermer",
             IsDefault = true,
-            MinWidth = 90,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right
         };
+        var buttons = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+        };
+        Border? jsonFrame = null;
+        if (jsonTree is not null)
+        {
+            jsonFrame = new Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6),
+                Child = jsonTree
+            };
+            jsonFrame.SetResourceReference(Border.BackgroundProperty, "ControlBackgroundBrush");
+            jsonFrame.SetResourceReference(Border.BorderBrushProperty, "ControlBorderBrush");
+        }
+        var viewer = new ContentControl { Content = jsonFrame ?? (object)content };
+        if (jsonFrame is not null)
+        {
+            var toggle = new System.Windows.Controls.Button { Content = "Afficher le texte" };
+            toggle.Click += (_, _) =>
+            {
+                var showText = ReferenceEquals(viewer.Content, jsonFrame);
+                viewer.Content = showText ? content : jsonFrame;
+                toggle.Content = showText ? "Afficher l'arborescence JSON" : "Afficher le texte";
+            };
+            buttons.Children.Add(toggle);
+        }
+        buttons.Children.Add(close);
         var dialog = new Window
         {
             Title = title,
-            Owner = this,
+            Owner = owner,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Width = 720,
             Height = 500,
-            MinWidth = 420,
-            MinHeight = 240,
-            ResizeMode = ResizeMode.CanResizeWithGrip,
-            Padding = new Thickness(16)
+            MinWidth = 440,
+            MinHeight = 360,
+            ResizeMode = ResizeMode.CanResize
         };
         close.Click += (_, _) => dialog.Close();
         dialog.PreviewKeyDown += (_, e) =>
@@ -83,16 +143,18 @@ public partial class MainWindow : IMacroExecutionHost
                 dialog.Close();
             }
         };
-        dialog.Content = new System.Windows.Controls.DockPanel
+        var label = new TextBlock { Text = "Message :", Margin = new Thickness(0, 0, 0, 5) };
+        DockPanel.SetDock(label, Dock.Top);
+        var fields = new DockPanel
         {
             Children =
             {
-                close,
-                content
+                label,
+                viewer
             }
         };
-        System.Windows.Controls.DockPanel.SetDock(close, System.Windows.Controls.Dock.Bottom);
-        dialog.Show();
+        SetActionDialogContent(dialog, fields, buttons);
+        return dialog;
     }
 
     bool IMacroExecutionHost.AskYesNo(string title, string message) =>

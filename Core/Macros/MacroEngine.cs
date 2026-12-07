@@ -110,7 +110,7 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                                     LogLevel.Warning);
                             }
                         }
-                        host.ShowMessage(macro.Name, displayMessage);
+                        await host.ShowMessageAsync(macro.Name, displayMessage, cancellationToken);
                         actionContext.Log($"Message affiché ({displayMessage.Length} caractère(s)).");
                         break;
                     case MacroActionKind.Notify:

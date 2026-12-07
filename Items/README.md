@@ -20,7 +20,7 @@ Chaque action peut recevoir un nom facultatif, y compris les actions de plugin s
 | **Journaliser** | Écrit un message dans le journal. Le niveau peut être `Debug`, `Information`, `Warning` ou `Error`. |
 | **Attendre** | Suspend la séquence pendant une durée en millisecondes, de 0 à 600 000. |
 | **Signal sonore** | Émet le signal sonore Windows. |
-| **Afficher un message** | Affiche une boîte de dialogue avec un message. Le champ multiligne dispose de barres de défilement horizontale et verticale ; la fenêtre peut être redimensionnée. |
+| **Afficher un message** | Affiche une fenêtre non modale et redimensionnable ; la macro attend sa fermeture sans bloquer la fenêtre principale. Un objet ou tableau JSON valide est présenté dans une arborescence dépliable ; le bouton « Afficher le texte » conserve l'accès au message copiable. L'option JSON indente ce texte. |
 | **Afficher une notification** | Affiche une notification dans le coin inférieur droit de l’écran, sans boîte de dialogue. Le titre est facultatif (nom de la macro par défaut). Une clé de remplacement facultative met à jour la notification existante de même clé. |
 | **Question Oui/Non** | Pose une question ; le résultat transmis à l’action suivante est `Oui` ou `Non`. |
 | **Arrêter la macro** | Termine la séquence en cours. |
@@ -43,6 +43,7 @@ Les branches « Si vrai » et « Sinon » de **If / Jump / Else Jump** choisisse
 - Conserver environ 12 px entre les champs ou groupes de champs. Les fenêtres d'action standard utilisent une largeur de contenu adaptée au formulaire et restent non redimensionnables si tout leur contenu tient à l'écran.
 - Pour un dialogue redimensionnable, garder les boutons visibles en bas et permettre aux champs multilignes de grandir en hauteur ; si le contenu ne tient plus, rendre le formulaire défilable. Les champs texte simples suivent la largeur disponible, sauf le nom de l'action.
 - Prendre `PromptForScript` comme référence pour l'ordre général du contenu ; utiliser `AddActionNameField` pour la ligne du nom et `SetActionDialogContent` pour placer les boutons dans un pied de formulaire ancré en bas.
+- Appliquer aussi `SetActionDialogContent` aux fenêtres d'exécution d'action : une propriété `Window.Padding` seule ne garantit pas les marges. Pour chaque fenêtre modifiée, vérifier les positions réelles à la taille minimale et après redimensionnement, y compris les différentes vues du contenu, avec les tests WPF.
 
 Pour conserver une réponse WebRequest, indiquez `Reponse` dans le champ facultatif « Enregistrer le résultat dans une variable », ou placez **Copier vers une variable** après la requête. Les actions suivantes peuvent utiliser `{{$eg.variable.Reponse.code}}` et `{{$eg.variable.Reponse.body}}`, ou `$eg.Variable.Reponse` dans un script PowerShell. La destination est remplacée après réussite ; une action désactivée, annulée ou en erreur ne la modifie pas. Les variables sont partagées entre macros et disparaissent à la fermeture de l'application.
 

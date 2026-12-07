@@ -922,7 +922,11 @@ public sealed class MacroEngineTests
                 (message, level, indent) => Log(message, level, MacroLogCategory.Action, indent ?? 1),
                 (name, payload, source) => EventRaised?.Invoke(name, payload, source));
 
-        public void ShowMessage(string title, string message) => Messages.Add((title, message));
+        public Task ShowMessageAsync(string title, string message, CancellationToken cancellationToken)
+        {
+            Messages.Add((title, message));
+            return Task.CompletedTask;
+        }
 
         public bool AskYesNo(string title, string message) => Answers.Count > 0 && Answers.Dequeue();
 

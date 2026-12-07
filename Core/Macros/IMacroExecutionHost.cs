@@ -26,7 +26,7 @@ public interface IMacroExecutionHost
     MacroExecutionContext CreateContext(
         CancellationToken sessionToken, object? initialResult, TriggerEvent? triggerEvent, int? logIndentLevel);
 
-    void ShowMessage(string title, string message);
+    Task ShowMessageAsync(string title, string message, CancellationToken cancellationToken);
 
     bool AskYesNo(string title, string message);
 
