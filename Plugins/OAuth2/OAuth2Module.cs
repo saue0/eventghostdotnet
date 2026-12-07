@@ -52,6 +52,9 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
             return null;
         }
 
+        var existingSecret = existing is null
+            ? null
+            : _secrets.ReadAsync(existing.InstanceId).GetAwaiter().GetResult()?.ClientSecret;
         var dialog = new UiDialog(
             existing is null ? "Ajouter un fournisseur OAuth2" : "Modifier le fournisseur OAuth2",
             [
@@ -61,7 +64,14 @@ public sealed class OAuth2Module : IPlugin, IPluginInstanceProvider
                 new UiField("TokenEndpoint", "Point d'échange de jeton :", UiFieldKind.Text,
                     settings.TokenEndpoint),
                 new UiField("ClientId", "Client ID :", UiFieldKind.Text, settings.ClientId),
-                new UiField("ClientSecret", "Client secret (vide = conserver) :", UiFieldKind.Password),
+                new UiField("ClientSecret",
+                    string.IsNullOrEmpty(existingSecret)
+                        ? "Client secret (facultatif) :"
+                        : "Client secret (***** = enregistré ; vide = conserver) :",
+                    UiFieldKind.Password)
+                {
+                    HasStoredValue = !string.IsNullOrEmpty(existingSecret)
+                },
                 new UiField("Scopes", "Scopes séparés par des espaces :", UiFieldKind.Text, settings.Scopes),
                 new UiField("Timeout", "Délai du callback (secondes) :", UiFieldKind.Integer,
                     settings.CallbackTimeoutSeconds.ToString())

@@ -197,6 +197,19 @@ public sealed class WebRequestModuleTests
         Assert.Contains("Nom: valeur", ui.Dialog!.Validate!(result));
     }
 
+    [Fact]
+    public async Task Configuration_utilise_des_champs_multilignes_pour_les_entetes_et_le_corps()
+    {
+        var ui = new CaptureUi();
+        await using var module = new WebRequestModule();
+
+        module.ConfigureAction("Send", null, new Host(ui));
+
+        var fields = ui.Dialog!.Body.OfType<UiField>().ToDictionary(field => field.Key);
+        Assert.Equal(UiFieldKind.Multiline, fields["Headers"].Kind);
+        Assert.Equal(UiFieldKind.Multiline, fields["Body"].Kind);
+    }
+
     private sealed class StubHandler(
         HttpResponseMessage response, Action<HttpRequestMessage>? onRequest = null) : HttpMessageHandler
     {

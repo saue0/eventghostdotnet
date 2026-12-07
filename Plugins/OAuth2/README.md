@@ -6,6 +6,8 @@ Identifiant du plugin : `OAuth2`.
 
 Ajoutez une configuration de démarrage OAuth2 par fournisseur. Elle contient les points d'autorisation et de jeton, le Client ID, les scopes et le délai du consentement. Le Client secret n'est jamais écrit dans la configuration : il est chiffré avec DPAPI dans le profil Windows courant.
 
+Lorsqu'un Client secret est enregistré, `*****` indique sa présence sans le charger dans le champ. Laissez le champ inchangé pour le conserver ou saisissez une nouvelle valeur pour le remplacer.
+
 Le plugin prend en charge le flux Authorization Code avec PKCE. À la première exécution, il ouvre le navigateur puis écoute un callback HTTP temporaire sur `127.0.0.1` avec un port libre. Le jeton et le refresh token sont ensuite conservés dans le même coffre chiffré. Le refresh token est utilisé automatiquement lorsque le jeton expire.
 
 Les navigateurs et fournisseurs doivent accepter une URL de redirection localhost dynamique selon leur politique.

@@ -13,6 +13,8 @@ Les macros et leurs déclencheurs sont configurés par l’utilisateur ; il n’
 
 Les actions système sont proposées lors de l’ajout d’une action à une macro ou à la séquence **Démarrage**.
 
+Chaque action peut recevoir un nom facultatif, y compris les actions de plugin sans paramètres. Leur dialogue propose également la variable de résultat lorsque l'action la prend en charge.
+
 | Action | Fonction |
 | --- | --- |
 | **Journaliser** | Écrit un message dans le journal. Le niveau peut être `Debug`, `Information`, `Warning` ou `Error`. |
@@ -35,10 +37,11 @@ Les branches « Si vrai » et « Sinon » de **If / Jump / Else Jump** choisisse
 
 ### Conventions visuelles des dialogues d’action
 
-- Placer le champ facultatif **Nom de l'action** en premier dans le formulaire, sur une ligne horizontale : libellé aligné au centre verticalement, espacement de 8 px avant le champ et 12 px sous la ligne. Les messages d'avertissement ou de contexte indispensables peuvent rester au-dessus.
+- Placer le champ facultatif **Nom de l'action** en premier dans le formulaire, sur une ligne horizontale : libellé aligné au centre verticalement, espacement de 8 px avant le champ, largeur minimale de 200 px sans étirement à la largeur du formulaire, remplissage de 6 px et 12 px sous la ligne. Les messages d'avertissement ou de contexte indispensables peuvent rester au-dessus.
 - Garder une marge extérieure uniforme de 16 px entre le contenu du formulaire et les bords de la fenêtre.
-- Garder les boutons en bas à droite, après les champs : marge supérieure de 12 px, actions secondaires puis **Annuler**, et bouton principal en dernier (à droite). Pour un dialogue qui peut grandir ou contient un éditeur, ancrer ce groupe en bas afin qu'il reste visible.
+- Garder les boutons en bas à droite, après les champs : marge supérieure de 12 px, actions secondaires puis **Annuler**, et bouton principal en dernier (à droite). Utiliser les dimensions et marges des boutons du thème, sans largeur minimale supplémentaire. Pour un dialogue qui peut grandir ou contient un éditeur, ancrer ce groupe en bas afin qu'il reste visible.
 - Conserver environ 12 px entre les champs ou groupes de champs. Les fenêtres d'action standard utilisent une largeur de contenu adaptée au formulaire et restent non redimensionnables si tout leur contenu tient à l'écran.
+- Pour un dialogue redimensionnable, garder les boutons visibles en bas et permettre aux champs multilignes de grandir en hauteur ; si le contenu ne tient plus, rendre le formulaire défilable. Les champs texte simples suivent la largeur disponible, sauf le nom de l'action.
 - Prendre `PromptForScript` comme référence pour l'ordre général du contenu ; utiliser `AddActionNameField` pour la ligne du nom et `SetActionDialogContent` pour placer les boutons dans un pied de formulaire ancré en bas.
 
 Pour conserver une réponse WebRequest, indiquez `Reponse` dans le champ facultatif « Enregistrer le résultat dans une variable », ou placez **Copier vers une variable** après la requête. Les actions suivantes peuvent utiliser `{{$eg.variable.Reponse.code}}` et `{{$eg.variable.Reponse.body}}`, ou `$eg.Variable.Reponse` dans un script PowerShell. La destination est remplacée après réussite ; une action désactivée, annulée ou en erreur ne la modifie pas. Les variables sont partagées entre macros et disparaissent à la fermeture de l'application.
@@ -60,6 +63,8 @@ Les actions **Journaliser**, **Afficher un message**, **Afficher une notificatio
 Un jeton inconnu est laissé tel quel ; une valeur absente est remplacée par du texte vide. Les jetons peuvent être entourés d’espaces et `$eg` ne tient pas compte de la casse. Pour **Ouvrir une URL**, le texte est développé avant la validation : l’URL finale doit commencer par `http://` ou `https://`. La clé de remplacement d’une notification est développée de la même manière. Les actions **If** et **If / Jump / Else Jump** développent également ces jetons dans « Valeur à tester » (vide = résultat précédent) et « Valeur attendue », ce qui permet par exemple de comparer `{{$eg.result}}` à `{{$eg.variable.Nom}}`.
 
 ## Événements
+
+Les dialogues de saisie des événements utilisent les mêmes marges et boutons que les autres formulaires de l’application.
 
 Les noms ci-dessous sont émis par l’application. Ils peuvent être ajoutés aux déclencheurs d’une macro ; la comparaison des noms ne tient pas compte de la casse.
 

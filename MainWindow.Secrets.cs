@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using EventGhostDotNet.PluginContracts;
+using EventGhostDotNet.Ui;
 using Button = System.Windows.Controls.Button;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using ListBox = System.Windows.Controls.ListBox;
@@ -28,23 +29,28 @@ public partial class MainWindow
         var panel = new StackPanel { Width = 440 };
         panel.Children.Add(new TextBlock
         {
-            Text = "Les valeurs existantes ne sont pas affichées. Sélectionnez un nom pour le remplacer ou le supprimer.",
+            Text = "***** indique une valeur enregistrée. Sélectionnez un nom pour le remplacer ou le supprimer.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 8)
         });
         var list = new ListBox { Height = 140, Margin = new Thickness(0, 0, 0, 10) };
-        var name = new TextBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(4) };
-        var value = new PasswordBox { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(4) };
+        var name = new TextBox { Margin = new Thickness(0, 0, 0, 10) };
+        var value = new PasswordInput { Margin = new Thickness(0, 0, 0, 10) };
         panel.Children.Add(list);
         panel.Children.Add(new TextBlock { Text = "Nom :", Margin = new Thickness(0, 0, 0, 4) });
         panel.Children.Add(name);
         panel.Children.Add(new TextBlock { Text = "Nouvelle valeur :", Margin = new Thickness(0, 0, 0, 4) });
         panel.Children.Add(value);
+        void UpdateStoredIndicator() =>
+            value.HasStoredValue = list.SelectedItem is string selected &&
+                string.Equals(name.Text, selected, StringComparison.Ordinal);
+        name.TextChanged += (_, _) => UpdateStoredIndicator();
         list.SelectionChanged += (_, _) =>
         {
             if (list.SelectedItem is string selected)
                 name.Text = selected;
-            value.Clear();
+            value.Input.Clear();
+            UpdateStoredIndicator();
         };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var save = new Button { Content = "Ajouter / remplacer", Margin = new Thickness(0, 0, 8, 0) };
@@ -62,7 +68,7 @@ public partial class MainWindow
 
         save.Click += (_, _) =>
         {
-            if (!SecretName.IsValid(name.Text) || value.Password.Length == 0)
+            if (!SecretName.IsValid(name.Text) || value.Input.Password.Length == 0)
             {
                 MessageBox.Show(dialog, "Saisissez une valeur et un nom commençant par une lettre ou « _ », contenant seulement des lettres, des chiffres ou « _ ».",
                     "Secret invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -74,8 +80,8 @@ public partial class MainWindow
                     MessageBox.Show(dialog, $"Remplacer le secret « {name.Text} » ?", "Confirmation",
                         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                     return;
-                _secretVault.Set(name.Text, value.Password);
-                value.Clear();
+                _secretVault.Set(name.Text, value.Input.Password);
+                value.Input.Clear();
                 Refresh();
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
@@ -96,7 +102,7 @@ public partial class MainWindow
                 if (!_secretVault.Remove(selected))
                     throw new InvalidOperationException($"Le secret « {selected} » est introuvable.");
                 name.Clear();
-                value.Clear();
+                value.Input.Clear();
                 Refresh();
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or

@@ -66,8 +66,9 @@ public sealed partial class WebRequestModule : IPlugin, IAsyncDisposable
                     SupportedMethods.Select(method => new UiChoice(method, method)).ToArray()),
                 new UiField("Url", "URL (http:// ou https://) :", UiFieldKind.Text, settings.Url),
                 new UiField("Headers", "En-têtes (un « Nom: valeur » par ligne) :",
-                    UiFieldKind.Text, settings.Headers),
-                new UiField("Body", "Corps de la requête (facultatif) :", UiFieldKind.Text, settings.Body),
+                    UiFieldKind.Multiline, settings.Headers),
+                new UiField("Body", "Corps de la requête (facultatif) :",
+                    UiFieldKind.Multiline, settings.Body),
                 new UiField("Timeout", "Délai d'expiration (secondes) :", UiFieldKind.Integer,
                     settings.TimeoutSeconds.ToString(CultureInfo.InvariantCulture))
             ],

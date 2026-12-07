@@ -16,6 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\Items\MacroAction\ActionNamePluginUserInterface.cs"
+             Link="ActionNamePluginUserInterface.cs" />
     <ProjectReference Include="..\..\Core\EventGhostDotNet.Core.csproj" />
     <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
     <ProjectReference Include="..\..\Plugins\Scheduler\Scheduler.csproj" />

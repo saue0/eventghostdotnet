@@ -23,8 +23,9 @@ chaque action :
 - **Base de données** et **Utilisateur** ;
 - **Mot de passe** : jamais écrit dans `configuration.json`. Il est chiffré avec Windows DPAPI et
   conservé dans `%LOCALAPPDATA%\EventGhostDotNet\secrets\postgresql\<InstanceId>.secret`, un fichier
-  par connexion. À la modification, le champ est vide : **vide = conserver** le mot de passe
-  enregistré. Un jeton `{{$eg.secret.PgMotDePasse}}` y est aussi accepté et développé à l'exécution.
+  par connexion. À la modification, `*****` indique qu'un mot de passe existe sans charger sa
+  valeur dans le champ : sans nouvelle saisie, le mot de passe est conservé. Un jeton
+  `{{$eg.secret.PgMotDePasse}}` y est aussi accepté et développé à l'exécution.
   La valeur développée n'est jamais journalisée, seul `Host:Port/Base` apparaît au journal ;
 - **Mode SSL** : `Prefer` par défaut, ou `Require`, `VerifyFull`, `Disable` ;
 - **Options supplémentaires** : mots-clés de chaîne de connexion ajoutés tels quels, par exemple

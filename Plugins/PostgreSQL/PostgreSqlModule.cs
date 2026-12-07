@@ -96,7 +96,7 @@ public sealed class PostgreSqlModule : IPlugin, IPluginInstanceProvider
 
         var passwordLabel = string.IsNullOrEmpty(existingSecrets?.Password)
             ? "Mot de passe (vide = aucun mot de passe) :"
-            : "Mot de passe (vide = conserver le mot de passe enregistré) :";
+            : "Mot de passe (***** = enregistré ; vide = conserver) :";
         var dialog = new UiDialog(
             existing is null ? "Ajouter une connexion PostgreSQL" : "Modifier la connexion PostgreSQL",
             [
@@ -106,7 +106,10 @@ public sealed class PostgreSqlModule : IPlugin, IPluginInstanceProvider
                     settings.Port.ToString(CultureInfo.InvariantCulture)),
                 new UiField("Database", "Base de données :", UiFieldKind.Text, settings.Database),
                 new UiField("Username", "Utilisateur :", UiFieldKind.Text, settings.Username),
-                new UiField("Password", passwordLabel, UiFieldKind.Password),
+                new UiField("Password", passwordLabel, UiFieldKind.Password)
+                {
+                    HasStoredValue = !string.IsNullOrEmpty(existingSecrets?.Password)
+                },
                 new UiField("SslMode", "Mode SSL :", UiFieldKind.Choice, settings.SslMode,
                     SslModes.Select(mode => new UiChoice(mode, mode)).ToArray()),
                 new UiField("Options",

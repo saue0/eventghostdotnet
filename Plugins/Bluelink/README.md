@@ -12,7 +12,7 @@ Le plugin configure une action **Obtenir un jeton Bluelink** liée à un compte 
 - Décalage UTC : `-5` par défaut, à adapter au compte
 - Courriel et mot de passe Bluelink
 
-À la modification d'un compte, le courriel enregistré est affiché ; le mot de passe et le Client secret restent vides et sont conservés si aucun remplacement n'est saisi. Si les identifiants, le serveur ou le Client ID changent, les jetons en cache sont effacés pour forcer une nouvelle authentification.
+À la modification d'un compte, le courriel enregistré est affiché ; `*****` signale un mot de passe ou Client secret enregistré sans charger sa valeur dans le champ. Ils sont conservés si aucun remplacement n'est saisi. Si les identifiants, le serveur ou le Client ID changent, les jetons en cache sont effacés pour forcer une nouvelle authentification.
 
 Lorsqu'un nouvel appareil exige un code OTP (`7110`), le plugin demande son envoi par courriel, ouvre un dialogue pour le code et complète l'authentification. Le Device ID est stable tant que le secret de ce compte existe.
 

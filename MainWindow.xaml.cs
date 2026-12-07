@@ -19,7 +19,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using System.Windows.Interop;
-using Microsoft.VisualBasic;
 using EventGhostDotNet.Core.Configuration;
 using EventGhostDotNet.Core.Logging;
 using EventGhostDotNet.Core.Macros;
@@ -2083,8 +2082,32 @@ public partial class MainWindow : Window
 
     private string? PromptForText(string title, string prompt, string initialValue)
     {
-        var value = Interaction.InputBox(prompt, title, initialValue);
-        return string.IsNullOrEmpty(value) ? null : value;
+        var dialog = new Window
+        {
+            Title = title,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize
+        };
+        var fields = new StackPanel { Width = 440 };
+        fields.Children.Add(new TextBlock { Text = prompt, Margin = new Thickness(0, 0, 0, 5) });
+        var value = new TextBox { Text = initialValue, Margin = new Thickness(0) };
+        fields.Children.Add(value);
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
+        var confirm = new Button { Content = "OK", IsDefault = true };
+        confirm.Click += (_, _) => dialog.DialogResult = true;
+        buttons.Children.Add(confirm);
+        SetActionDialogContent(dialog, fields, buttons);
+        dialog.Loaded += (_, _) => value.Focus();
+
+        return dialog.ShowDialog() == true && !string.IsNullOrEmpty(value.Text) ? value.Text : null;
     }
 
 }

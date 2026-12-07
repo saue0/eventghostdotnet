@@ -27,6 +27,8 @@ public sealed class BluelinkModuleTests
                 Assert.Equal(original.Username, fields["Username"].Value);
                 Assert.Null(fields["Password"].Value);
                 Assert.Null(fields["ClientSecret"].Value);
+                Assert.True(fields["Password"].HasStoredValue);
+                Assert.True(fields["ClientSecret"].HasStoredValue);
                 var values = ConfigurationValues(username: "", password: "");
                 Assert.Null(dialog.Validate!(values));
                 return values;
@@ -110,6 +112,9 @@ public sealed class BluelinkModuleTests
         {
             var ui = new DialogUi(dialog =>
             {
+                var fields = dialog.Body.OfType<UiField>().ToDictionary(field => field.Key);
+                Assert.False(fields["Password"].HasStoredValue);
+                Assert.False(fields["ClientSecret"].HasStoredValue);
                 Assert.NotNull(dialog.Validate!(ConfigurationValues(username: "", password: "")));
                 Assert.NotNull(dialog.Validate(ConfigurationValues("user@example.test", "password", "ClientId", "")));
                 Assert.NotNull(dialog.Validate(ConfigurationValues("user@example.test", "password", "BaseUrl", "mybluelink.ca/path")));

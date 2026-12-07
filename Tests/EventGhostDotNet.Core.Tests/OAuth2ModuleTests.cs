@@ -9,6 +9,43 @@ namespace EventGhostDotNet.Core.Tests;
 
 public sealed class OAuth2ModuleTests
 {
+    [Theory]
+    [InlineData(true, "", "secret-test")]
+    [InlineData(false, "", null)]
+    [InlineData(true, "*****", "*****")]
+    [InlineData(true, "nouveau-secret", "nouveau-secret")]
+    public async Task Configuration_indique_un_secret_sans_le_transmettre_au_champ(
+        bool stored, string replacement, string? expected)
+    {
+        using var directory = new TemporaryDirectory();
+        var secrets = new ProtectedSecretStore(directory.Path);
+        if (stored)
+            await secrets.UpdateAsync("provider", _ => new OAuth2Secrets("secret-test", null, null, null));
+        var settings = JsonSerializer.Serialize(new OAuth2Settings(
+            "Test", "https://example.test/authorize", "https://example.test/token", "client", "read", 30),
+            OAuth2Json.Options);
+        var ui = new DialogUi(dialog =>
+        {
+            var field = dialog.Body.OfType<UiField>().Single(field => field.Key == "ClientSecret");
+            Assert.Equal(UiFieldKind.Password, field.Kind);
+            Assert.Equal(stored, field.HasStoredValue);
+            Assert.Null(field.Value);
+            var values = dialog.Body.OfType<UiField>().ToDictionary(field => field.Key, field => field.Value ?? "");
+            values["ClientSecret"] = replacement;
+            var result = new UiResult(values, new Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, string>>>());
+            Assert.Null(dialog.Validate!(result));
+            return result;
+        });
+        await using var module = new OAuth2Module(new HttpClient(new TokenHandler()), secrets);
+
+        var result = module.ConfigureStartup(
+            new PluginStartupData("OAuth2Provider", "provider", settings, "provider"), new Host(ui));
+
+        Assert.NotNull(result);
+        Assert.DoesNotContain("secret-test", result.Value);
+        Assert.Equal(expected, (await secrets.ReadAsync("provider"))?.ClientSecret);
+    }
+
     [Fact]
     public async Task Le_refresh_token_est_stocke_dans_le_coffre_sans_etre_dans_le_resultat()
     {
@@ -115,9 +152,16 @@ public sealed class OAuth2ModuleTests
         }
     }
 
-    private sealed class Host : IPluginHost
+    private sealed class DialogUi(Func<UiDialog, UiResult?> show) : IPluginUserInterface
     {
-        public IPluginUserInterface UserInterface => throw new NotSupportedException();
+        public UiResult? ShowDialog(UiDialog dialog) => show(dialog);
+        public void ShowMessage(string message, string title) { }
+        public bool Confirm(string message, string title) => false;
+    }
+
+    private sealed class Host(IPluginUserInterface? ui = null) : IPluginHost
+    {
+        public IPluginUserInterface UserInterface => ui ?? throw new NotSupportedException();
         public object? Result { get; set; }
         public Dictionary<string, string> Secrets { get; } = new(StringComparer.Ordinal);
         public List<string> Messages { get; } = [];

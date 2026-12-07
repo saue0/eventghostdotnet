@@ -37,22 +37,20 @@ internal static class WpfUiDialogRenderer
             // conditionnels ne soient jamais coupés ; la largeur est fixée au départ pour que les
             // longues listes ne dictent pas la taille, puis suit le redimensionnement utilisateur.
             SizeToContent = SizeToContent.Height,
-            Width = 560,
-            ResizeMode = ResizeMode.CanResizeWithGrip,
-            MinWidth = 420,
-            Padding = new Thickness(18)
+            Width = definition.InitialWidth ?? 520,
+            ResizeMode = ResizeMode.CanResize,
+            MinWidth = 440,
+            MinHeight = 360
         };
 
         var state = new DialogState();
-        var body = new StackPanel();
-        foreach (var node in definition.Body)
-            body.Children.Add(Render(node, state, window));
+        var body = CreateBody(definition, state, window);
 
         var footer = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 16, 0, 0)
+            Margin = new Thickness(0, 12, 0, 0)
         };
         if (definition.Action is { } dialogAction)
         {
@@ -60,9 +58,7 @@ internal static class WpfUiDialogRenderer
             // pour que l'utilisateur puisse corriger ses champs après un échec.
             var actionButton = new Button
             {
-                Content = dialogAction.Label,
-                MinWidth = 90,
-                Margin = new Thickness(0, 0, 8, 0)
+                Content = dialogAction.Label
             };
             actionButton.Click += (_, _) =>
             {
@@ -73,13 +69,11 @@ internal static class WpfUiDialogRenderer
             footer.Children.Add(actionButton);
         }
 
-        footer.Children.Add(new Button { Content = "Annuler", IsCancel = true, MinWidth = 90 });
+        footer.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var submit = new Button
         {
             Content = definition.SubmitLabel,
-            IsDefault = true,
-            MinWidth = 90,
-            Margin = new Thickness(8, 0, 0, 0)
+            IsDefault = true
         };
         UiResult? result = null;
         submit.Click += (_, _) =>
@@ -97,11 +91,41 @@ internal static class WpfUiDialogRenderer
             window.DialogResult = true;
         };
         footer.Children.Add(submit);
-        body.Children.Add(footer);
         state.Refresh();
 
-        window.Content = body;
+        var layout = new DockPanel { Margin = new Thickness(16) };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        layout.Children.Add(footer);
+        layout.Children.Add(new ScrollViewer
+        {
+            Content = body,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
+        window.Content = layout;
         return window.ShowDialog() == true ? result : null;
+    }
+
+    private static Grid CreateBody(UiDialog definition, DialogState state, Window window)
+    {
+        var body = new Grid();
+        foreach (var node in definition.Body)
+        {
+            var element = Render(node, state, window);
+            var multiline = node is UiField { Kind: UiFieldKind.Multiline, InlineLabel: false };
+            var row = new RowDefinition
+            {
+                Height = multiline ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+            };
+            body.RowDefinitions.Add(row);
+            Grid.SetRow(element, body.RowDefinitions.Count - 1);
+            body.Children.Add(element);
+            if (multiline)
+                state.AddRefresher(() =>
+                    row.Height = element.Visibility == Visibility.Collapsed
+                        ? GridLength.Auto : new GridLength(1, GridUnitType.Star));
+        }
+        return body;
     }
 
     /// <summary>
@@ -143,10 +167,41 @@ internal static class WpfUiDialogRenderer
     {
         var (element, read, _) = CreateFieldControl(field, window, state.Refresh);
         state.AddValue(field.Key, read);
-        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var panel = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        FrameworkElement content = element;
         if (field.Kind != UiFieldKind.Boolean)
-            panel.Children.Add(new TextBlock { Text = field.Label, Margin = new Thickness(0, 0, 0, 5) });
-        panel.Children.Add(element);
+        {
+            var label = new TextBlock { Text = field.Label, Margin = new Thickness(0, 0, 0, 5) };
+            if (field.InlineLabel)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.Margin = new Thickness(0, 0, 8, 0);
+                if (element is TextBox textBox)
+                {
+                    textBox.MinWidth = 200;
+                    textBox.Padding = new Thickness(6);
+                }
+                row.Children.Add(label);
+                row.Children.Add(element);
+                content = row;
+            }
+            else
+            {
+                if (element is TextBox textBox)
+                    textBox.Margin = new Thickness(0);
+                panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                panel.Children.Add(label);
+            }
+        }
+        var contentRow = panel.RowDefinitions.Count;
+        panel.RowDefinitions.Add(new RowDefinition
+        {
+            Height = field.Kind == UiFieldKind.Multiline && !field.InlineLabel
+                ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+        });
+        Grid.SetRow(content, contentRow);
+        panel.Children.Add(content);
         if (field.Hint is not null)
         {
             var hint = new TextBlock
@@ -155,6 +210,8 @@ internal static class WpfUiDialogRenderer
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 4, 0, 0)
             };
+            Grid.SetRow(hint, panel.RowDefinitions.Count);
+            panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             panel.Children.Add(hint);
             state.AddRefresher(() => hint.Text = field.Hint(state.ReadValues()) ?? string.Empty);
         }
@@ -489,10 +546,12 @@ internal static class WpfUiDialogRenderer
             }
             case UiFieldKind.Password:
             {
-                var passwordBox = new PasswordBox { Password = field.Value ?? string.Empty };
+                var input = new PasswordInput { HasStoredValue = field.HasStoredValue };
+                var passwordBox = input.Input;
+                passwordBox.Password = field.Value ?? string.Empty;
                 if (onChanged is not null)
                     passwordBox.PasswordChanged += (_, _) => onChanged();
-                return (passwordBox, () => passwordBox.Password, value => passwordBox.Password = value);
+                return (input, () => passwordBox.Password, value => passwordBox.Password = value);
             }
             case UiFieldKind.Path:
             {
@@ -516,6 +575,22 @@ internal static class WpfUiDialogRenderer
                 row.Children.Add(browse);
                 row.Children.Add(textBox);
                 return (row, () => textBox.Text.Trim(), value => textBox.Text = value);
+            }
+            case UiFieldKind.Multiline:
+            {
+                var textBox = new TextBox
+                {
+                    Text = field.Value ?? string.Empty,
+                    Padding = new Thickness(6),
+                    MinHeight = 110,
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.NoWrap,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                };
+                if (onChanged is not null)
+                    textBox.TextChanged += (_, _) => onChanged();
+                return (textBox, () => textBox.Text, value => textBox.Text = value);
             }
             default:
             {

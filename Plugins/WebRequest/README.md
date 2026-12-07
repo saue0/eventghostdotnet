@@ -10,8 +10,8 @@ Ce plugin ajoute une action de macro permettant d'envoyer une requête HTTP ou H
 
 - une méthode HTTP (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` ou `OPTIONS`) ;
 - une URL absolue en `http://` ou `https://` ;
-- des en-têtes, un par ligne au format `Nom: valeur` ;
-- un corps facultatif encodé en UTF-8 ;
+- des en-têtes dans un champ multiligne, un par ligne au format `Nom: valeur` ;
+- un corps facultatif dans un champ multiligne, encodé en UTF-8 ;
 - un délai d'expiration de 1 à 300 secondes.
 
 Le résultat est un objet JSON avec :

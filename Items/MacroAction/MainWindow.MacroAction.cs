@@ -1320,70 +1320,6 @@ public partial class MainWindow
         WriteLog($"Action supprimée de « {macro.Name} ».");
     }
 
-    private sealed class ActionNamePluginUserInterface(IPluginUserInterface inner, string? initialName)
-        : IPluginUserInterface
-    {
-        private const string FieldKey = "__EventGhostDotNet_ActionName";
-        public string? Name { get; private set; } = initialName;
-
-        public UiResult? ShowDialog(UiDialog dialog)
-        {
-            if (dialog.Body.OfType<UiField>().Any(field => field.Key == FieldKey))
-                throw new InvalidOperationException("Le dialogue du plugin utilise un nom de champ réservé.");
-            var extended = dialog with
-            {
-                Body = [new UiField(FieldKey, "Nom de l'action (facultatif) :", Value: Name), .. dialog.Body],
-                Action = dialog.Action is null
-                    ? null
-                    : dialog.Action with
-                    {
-                        Run = values => dialog.Action.Run(
-                            values.Where(pair => pair.Key != FieldKey)
-                                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal))
-                    }
-            };
-            var result = inner.ShowDialog(extended);
-            if (result is null)
-                return null;
-
-            Name = ReadActionName(result.Get(FieldKey));
-            var values = result.Values
-                .Where(pair => pair.Key != FieldKey)
-                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            return new UiResult(values, result.Collections);
-        }
-
-        public void ShowMessage(string message, string title) => inner.ShowMessage(message, title);
-        public bool Confirm(string message, string title) => inner.Confirm(message, title);
-    }
-
-    private sealed class ResultVariablePluginUserInterface(IPluginUserInterface inner, string? initialValue)
-        : IPluginUserInterface
-    {
-        private const string FieldKey = "__EventGhostDotNet_ResultVariable";
-        public string? ResultVariable { get; private set; } = initialValue;
-        public bool Shown { get; private set; }
-
-        public UiResult? ShowDialog(UiDialog dialog)
-        {
-            if (dialog.Body.OfType<UiField>().Any(field => field.Key == FieldKey))
-                throw new InvalidOperationException("Le dialogue du plugin utilise un nom de champ réservé.");
-            Shown = true;
-            var extended = dialog with
-            {
-                Body = [.. dialog.Body, new UiField(FieldKey,
-                    "Enregistrer le résultat dans une variable (facultatif) :", UiFieldKind.Text, ResultVariable)]
-            };
-            var result = inner.ShowDialog(extended);
-            if (result is not null)
-                ResultVariable = ReadResultVariable(result.Get(FieldKey));
-            return result;
-        }
-
-        public void ShowMessage(string message, string title) => inner.ShowMessage(message, title);
-        public bool Confirm(string message, string title) => inner.Confirm(message, title);
-    }
-
     private MacroAction? ConfigurePluginAction(
         string pluginId, string actionId, MacroAction? existing, string? instanceId = null)
     {
@@ -1426,8 +1362,7 @@ public partial class MainWindow
                 return null;
             if (!string.Equals(data.ActionId, actionId, StringComparison.Ordinal))
                 throw new InvalidOperationException("Le plugin a retourné un type d'action inattendu.");
-            if (variableUi is { Shown: false } &&
-                variableUi.ShowDialog(new UiDialog("Résultat de l'action", [], "Enregistrer")) is null)
+            if (!actionNameUi.EnsureDialogShown())
                 return null;
             return new MacroAction
             {

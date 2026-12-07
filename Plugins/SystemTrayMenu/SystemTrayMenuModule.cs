@@ -202,7 +202,10 @@ public sealed class SystemTrayMenuModule : IPlugin
                 {
                     return exception.Message;
                 }
-            });
+            })
+        {
+            InitialWidth = 720
+        };
 
         var values = host.UserInterface.ShowDialog(dialog);
         return values is null ? null : ToEntries(values.GetItems(EntriesKey));

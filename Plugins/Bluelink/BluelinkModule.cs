@@ -77,11 +77,21 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
                 new UiField("Name", "Nom :", UiFieldKind.Text, settings.Name),
                 new UiField("BaseUrl", "Serveur :", UiFieldKind.Text, settings.BaseUrl),
                 new UiField("ClientId", "Client ID :", UiFieldKind.Text, settings.ClientId),
-                new UiField("ClientSecret", "Client secret (vide = valeur actuelle ou valeur intégrée) :",
-                    UiFieldKind.Password),
+                new UiField("ClientSecret",
+                    string.IsNullOrEmpty(existingSecrets?.ClientSecret)
+                        ? "Client secret (vide = valeur intégrée) :"
+                        : "Client secret (***** = enregistré ; vide = conserver) :",
+                    UiFieldKind.Password) { HasStoredValue = !string.IsNullOrEmpty(existingSecrets?.ClientSecret) },
                 new UiField("Username", "Courriel (vide = conserver) :", UiFieldKind.Text,
                     existingSecrets?.Username),
-                new UiField("Password", "Mot de passe (vide = conserver) :", UiFieldKind.Password),
+                new UiField("Password",
+                    string.IsNullOrEmpty(existingSecrets?.Password)
+                        ? "Mot de passe :"
+                        : "Mot de passe (***** = enregistré ; vide = conserver) :",
+                    UiFieldKind.Password)
+                {
+                    HasStoredValue = !string.IsNullOrEmpty(existingSecrets?.Password)
+                },
                 new UiField("Offset", "Décalage UTC du compte (-5, -4, etc.) :", UiFieldKind.Text,
                     settings.Offset),
                 new UiField("Timeout", "Délai HTTP (secondes) :", UiFieldKind.Integer,

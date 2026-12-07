@@ -12,7 +12,11 @@ public sealed record UiDialog(
     IReadOnlyList<UiNode> Body,
     string SubmitLabel = "Enregistrer",
     Func<UiResult, string?>? Validate = null,
-    UiDialogAction? Action = null);
+    UiDialogAction? Action = null)
+{
+    /// <summary>Largeur initiale souhaitée, en unités indépendantes de la résolution.</summary>
+    public double? InitialWidth { get; init; }
+}
 
 /// <summary>
 /// Retour d'un <see cref="UiDialogAction"/> : le message est affiché par l'hôte, et
@@ -43,7 +47,8 @@ public enum UiFieldKind
     Boolean,
     Choice,
     /// <summary>Chemin de fichier ou de dossier, avec un bouton qui ouvre le sélecteur natif.</summary>
-    Path
+    Path,
+    Multiline
 }
 
 public sealed record UiChoice(string Value, string Label);
@@ -53,7 +58,10 @@ public sealed record UiChoice(string Value, string Label);
 /// accesseurs typés pour la relire. <see cref="VisibleWhen"/> masque le champ selon les autres valeurs
 /// du dialogue (par exemple le type de planification sélectionné) et <see cref="Hint"/> affiche une
 /// ligne d'aide recalculée à chaque modification. Un champ <see cref="UiFieldKind.Path"/> ouvre le
-/// sélecteur natif décrit par <see cref="Picker"/> et <see cref="Filter"/>.
+/// sélecteur natif décrit par <see cref="Picker"/> et <see cref="Filter"/>. <see cref="InlineLabel"/>
+/// place son libellé à gauche du champ ; <see cref="UiFieldKind.Multiline"/> fournit un éditeur
+/// multiligne avec barres de défilement. Pour un mot de passe, <see cref="HasStoredValue"/> affiche
+/// un indicateur sans transmettre le secret enregistré comme valeur du champ.
 /// </summary>
 public sealed record UiField(
     string Key,
@@ -64,7 +72,11 @@ public sealed record UiField(
     Func<IReadOnlyDictionary<string, string>, bool>? VisibleWhen = null,
     Func<IReadOnlyDictionary<string, string>, string?>? Hint = null,
     UiPickerKind Picker = UiPickerKind.Files,
-    string? Filter = null) : UiNode;
+    string? Filter = null) : UiNode
+{
+    public bool InlineLabel { get; init; }
+    public bool HasStoredValue { get; init; }
+}
 
 public enum UiPickerKind
 {

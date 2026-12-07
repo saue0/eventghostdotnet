@@ -58,7 +58,10 @@ internal static class SchedulerDialogs
                     ],
                     Display: values => SchedulerModule.DescribeSchedule(ToSchedule(values)))
             ],
-            "Enregistrer");
+            "Enregistrer")
+        {
+            InitialWidth = 720
+        };
 
         var result = host.UserInterface.ShowDialog(dialog);
         return result?.GetItems(SchedulesKey).Select(ToSchedule).ToList();

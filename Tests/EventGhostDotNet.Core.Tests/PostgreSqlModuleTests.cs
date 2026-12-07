@@ -335,6 +335,42 @@ public sealed class PostgreSqlModuleTests
         Assert.Equal("Tester la connexion", dialog!.Action?.Label);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Le_dialogue_indique_le_mot_de_passe_sans_le_transmettre(bool stored)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"egdn-pg-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new PostgreSqlSecretStore(directory);
+            var startup = Startup();
+            if (stored)
+                await store.UpdateAsync(startup.InstanceId, _ => new PostgreSqlSecrets("secret-test"));
+            await using var module = new PostgreSqlModule(store);
+            var host = new Host(showDialog: dialog =>
+            {
+                var password = dialog.Body.OfType<UiField>().Single(field => field.Key == "Password");
+                Assert.Equal(UiFieldKind.Password, password.Kind);
+                Assert.Equal(stored, password.HasStoredValue);
+                Assert.Null(password.Value);
+                return new UiResult(Values(),
+                    new Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, string>>>());
+            });
+
+            var result = module.ConfigureStartup(startup, host);
+
+            Assert.NotNull(result);
+            Assert.DoesNotContain("secret-test", result.Value);
+            Assert.Equal(stored ? "secret-test" : string.Empty, (await store.ReadAsync(startup.InstanceId))?.Password);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public void Le_test_de_connexion_reprend_les_champs_du_dialogue()
     {
