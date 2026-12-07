@@ -54,6 +54,25 @@ internal static class WpfUiDialogRenderer
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 16, 0, 0)
         };
+        if (definition.Action is { } dialogAction)
+        {
+            // Bouton secondaire : il travaille sur les valeurs saisies et laisse la boîte ouverte,
+            // pour que l'utilisateur puisse corriger ses champs après un échec.
+            var actionButton = new Button
+            {
+                Content = dialogAction.Label,
+                MinWidth = 90,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            actionButton.Click += (_, _) =>
+            {
+                var feedback = RunDialogAction(dialogAction, window, state.ReadValues());
+                MessageBox.Show(window, feedback.Message, definition.Title, MessageBoxButton.OK,
+                    feedback.IsError ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            };
+            footer.Children.Add(actionButton);
+        }
+
         footer.Children.Add(new Button { Content = "Annuler", IsCancel = true, MinWidth = 90 });
         var submit = new Button
         {
@@ -83,6 +102,28 @@ internal static class WpfUiDialogRenderer
 
         window.Content = body;
         return window.ShowDialog() == true ? result : null;
+    }
+
+    /// <summary>
+    /// Exécute le bouton secondaire en affichant le curseur d'attente : l'appel est synchrone, une
+    /// exception éventuelle devient un message d'erreur au lieu de faire tomber la configuration.
+    /// </summary>
+    private static UiActionFeedback RunDialogAction(
+        UiDialogAction action, Window window, IReadOnlyDictionary<string, string> values)
+    {
+        window.Cursor = System.Windows.Input.Cursors.Wait;
+        try
+        {
+            return action.Run(values);
+        }
+        catch (Exception exception)
+        {
+            return new UiActionFeedback(exception.Message, IsError: true);
+        }
+        finally
+        {
+            window.Cursor = null;
+        }
     }
 
     private static FrameworkElement Render(UiNode node, DialogState state, Window window) => node switch

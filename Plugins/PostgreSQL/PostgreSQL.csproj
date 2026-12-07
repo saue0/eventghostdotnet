@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Une bibliothèque ne copie pas les DLL NuGet par défaut : Npgsql et ses dépendances
+         doivent accompagner le plugin dans son dossier. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\PluginContracts\PluginContracts.csproj" />
+    <Compile Include="..\Shared\ProtectedJsonStore.cs" Link="ProtectedJsonStore.cs" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
+    <InternalsVisibleTo Include="EventGhostDotNet.Core.Tests" />
+  </ItemGroup>
+</Project>

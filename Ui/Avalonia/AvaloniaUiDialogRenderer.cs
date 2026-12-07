@@ -86,6 +86,32 @@ public static class AvaloniaUiDialogRenderer
             }
         };
 
+        if (definition.Action is { } dialogAction)
+        {
+            // Même rôle que dans le renderer WPF : agit sur les valeurs saisies sans fermer la boîte.
+            var actionButton = new Button
+            {
+                Content = dialogAction.Label,
+                MinWidth = 90,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            actionButton.Click += async (_, _) =>
+            {
+                UiActionFeedback feedback;
+                try
+                {
+                    feedback = dialogAction.Run(state.ReadValues());
+                }
+                catch (Exception exception)
+                {
+                    feedback = new UiActionFeedback(exception.Message, IsError: true);
+                }
+
+                await ShowMessageAsync(window, feedback.Message, definition.Title);
+            };
+            footer.Children.Add(actionButton);
+        }
+
         footer.Children.Add(cancel);
         footer.Children.Add(submit);
         body.Children.Add(footer);

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -19,7 +20,9 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     private const string GetVehiclesAction = "GetVehicles";
     private const string GetEvTripDetailsAction = "GetEvTripDetails";
     private static readonly TimeSpan DefaultRetryDelay = TimeSpan.FromMinutes(1);
-    private readonly HttpClient _httpClient;
+    private HttpClient _httpClient;
+    private readonly Func<HttpClient>? _httpClientFactory;
+    private bool _ownsHttpClient;
     private readonly BluelinkSecretStore _secrets;
     private readonly TimeProvider _clock;
     private readonly Dictionary<string, BluelinkSettings> _settings = new(StringComparer.Ordinal);
@@ -27,13 +30,23 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RequestLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, DateTimeOffset> RetryTimes = new(StringComparer.OrdinalIgnoreCase);
 
-    public BluelinkModule() : this(new HttpClient(), new BluelinkSecretStore()) { }
+    public BluelinkModule()
+        : this(CreateHttpClient(), new BluelinkSecretStore(), null, null, ownsHttpClient: true) { }
 
-    internal BluelinkModule(HttpClient httpClient, BluelinkSecretStore secrets, TimeProvider? clock = null)
+    internal BluelinkModule(
+        HttpClient httpClient, BluelinkSecretStore secrets, TimeProvider? clock = null,
+        Func<HttpClient>? httpClientFactory = null)
+        : this(httpClient, secrets, clock, httpClientFactory, ownsHttpClient: false) { }
+
+    private BluelinkModule(
+        HttpClient httpClient, BluelinkSecretStore secrets, TimeProvider? clock,
+        Func<HttpClient>? httpClientFactory, bool ownsHttpClient)
     {
         _httpClient = httpClient;
         _secrets = secrets;
         _clock = clock ?? TimeProvider.System;
+        _httpClientFactory = httpClientFactory;
+        _ownsHttpClient = ownsHttpClient;
     }
 
     public string Id => "BluelinkCanada";
@@ -160,6 +173,10 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         if (!_settings.TryGetValue(action.Target, out var settings))
             throw new InvalidOperationException("Le compte Bluelink de cette action n'est pas démarré.");
 
+        var vehicleId = action.ActionId == GetEvTripDetailsAction
+            ? ExpandVehicleId(action.Value, host)
+            : string.Empty;
+
         var gate = _tokenLocks.GetOrAdd(action.Target, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
         BluelinkTokenResult token;
@@ -197,7 +214,6 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
             throw new InvalidOperationException($"Action Bluelink inconnue : {action.ActionId}");
         var secrets = await _secrets.ReadAsync(action.Target)
             ?? throw new InvalidOperationException("Les identifiants Bluelink ne sont pas configurés.");
-        var vehicleId = action.Value;
         if (string.IsNullOrWhiteSpace(vehicleId))
         {
             var vehicles = await PostAsync(settings, secrets, "vhcllst",
@@ -416,9 +432,82 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         }
     }
 
+    /// <summary>
+    /// Envoie la requête et, si Cloudflare répond par une page de blocage, recommence une seule fois
+    /// avec un client HTTP neuf : le blocage reste attaché aux connexions et à la session TLS du client
+    /// courant, ce qui explique qu'un redémarrage de l'application débloque les appels.
+    /// </summary>
     private async Task<JsonElement> SendRequestAsync(
         BluelinkSettings settings, BluelinkSecrets secrets, Uri uri, object? body,
         IPluginHost host, CancellationToken cancellationToken, string? accessToken, string? vehicleId)
+    {
+        var block = new BlockPage();
+        var response = await SendOnceAsync(settings, secrets, uri, body, host, cancellationToken,
+            accessToken, vehicleId, block);
+        if (block.Message is null)
+            return response;
+
+        if (TryResetHttpClient())
+        {
+            host.Log($"Bluelink « {settings.Name} » : page de blocage Cloudflare ; client HTTP remplacé " +
+                     "par un client neuf, un seul nouvel essai.", LogLevel.Debug);
+            var retry = new BlockPage();
+            response = await SendOnceAsync(settings, secrets, uri, body, host, cancellationToken,
+                accessToken, vehicleId, retry);
+            if (retry.Message is null)
+                return response;
+            throw new InvalidOperationException(
+                retry.Message + " Le blocage Cloudflare persiste avec un client HTTP neuf : " +
+                "attendez quelques minutes avant de réessayer.", retry.Cause);
+        }
+
+        throw new InvalidOperationException(block.Message, block.Cause);
+    }
+
+    /// <summary>
+    /// Remplace le client HTTP pour repartir de connexions et d'une session TLS neuves.
+    /// Retourne faux quand le client a été fourni de l'extérieur et ne peut pas être recréé.
+    /// </summary>
+    private bool TryResetHttpClient()
+    {
+        if (!_ownsHttpClient && _httpClientFactory is null)
+            return false;
+        var previous = _httpClient;
+        _httpClient = _httpClientFactory?.Invoke() ?? CreateHttpClient();
+        _ownsHttpClient = true;
+        previous.Dispose();
+        return true;
+    }
+
+    /// <summary>
+    /// Client HTTP sans reprise de session TLS. .NET conserve les sessions TLS resumables dans un
+    /// cache de credentials partagé par tout le processus (<c>SslSessionsCache</c>), et
+    /// <c>AllowTlsResume</c> entre dans la clé de ce cache : un <see cref="HttpClient"/> neuf
+    /// reprendrait sinon la session du client bloqué tant que le billet du serveur est valide. Sans
+    /// reprise, chaque connexion refait une poignée de main complète, comme après un redémarrage.
+    /// </summary>
+    internal static SocketsHttpHandler CreateHttpHandler() =>
+        new()
+        {
+            SslOptions = new SslClientAuthenticationOptions { AllowTlsResume = false }
+        };
+
+    internal static HttpClient CreateHttpClient() => new(CreateHttpHandler());
+
+    /// <summary>
+    /// Indice transmis par <see cref="SendOnceAsync"/> quand Cloudflare a renvoyé une page de blocage,
+    /// pour rejouer la requête avec un client neuf tout en conservant le type d'exception public.
+    /// </summary>
+    private sealed class BlockPage
+    {
+        public string? Message { get; set; }
+        public Exception? Cause { get; set; }
+    }
+
+    private async Task<JsonElement> SendOnceAsync(
+        BluelinkSettings settings, BluelinkSecrets secrets, Uri uri, object? body,
+        IPluginHost host, CancellationToken cancellationToken, string? accessToken, string? vehicleId,
+        BlockPage block)
     {
         var json = body is null ? null : JsonSerializer.Serialize(body, BluelinkJson.Options);
         using var request = new HttpRequestMessage(HttpMethod.Post, uri)
@@ -493,11 +582,17 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
             host.Log($"Bluelink « {settings.Name} » : diagnostic réponse non JSON : " +
                      DescribeNonJsonResponse(response, uri, responseBody), LogLevel.Debug);
             var cloudflare = IsCloudflare(response);
-            throw new InvalidOperationException(
+            var message =
                 $"Bluelink a retourné une réponse non JSON (HTTP {(int)response.StatusCode}). " +
                 $"Serveur={(cloudflare ? "cloudflare" : response.Headers.Server.Count == 0 ? "absent" : "autre")}, " +
-                $"Cloudflare={cloudflare}.",
-                exception);
+                $"Cloudflare={cloudflare}.";
+            if (IsBlockPage(response, responseBody))
+            {
+                block.Message = message;
+                block.Cause = exception;
+                return default;
+            }
+            throw new InvalidOperationException(message, exception);
         }
     }
 
@@ -561,21 +656,47 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
         var redirected = finalUri is null ? "inconnue" : finalUri == requestUri ? "non" : "oui";
         var hostChanged = finalUri is null ? "inconnu" :
             string.Equals(finalUri.Host, requestUri.Host, StringComparison.OrdinalIgnoreCase) ? "non" : "oui";
-        var sample = body.AsSpan(0, Math.Min(body.Length, 16_384));
-        var html = sample.Contains("<html", StringComparison.OrdinalIgnoreCase) ||
-                   sample.Contains("<!doctype html", StringComparison.OrdinalIgnoreCase);
-        var challenge = sample.Contains("cf-chl-", StringComparison.OrdinalIgnoreCase) ||
-                        sample.Contains("<title>Just a moment", StringComparison.OrdinalIgnoreCase);
-        var blocked1020 = sample.Contains("error code 1020", StringComparison.OrdinalIgnoreCase) ||
-                          sample.Contains("cf-error-code\">1020", StringComparison.OrdinalIgnoreCase);
-        var blockedPage = sample.Contains("sorry, you have been blocked", StringComparison.OrdinalIgnoreCase) ||
-                          sample.Contains("why have i been blocked", StringComparison.OrdinalIgnoreCase) ||
-                          sample.Contains("attention required! | cloudflare", StringComparison.OrdinalIgnoreCase);
+        var page = InspectPage(body);
+        var html = page.Html;
+        var challenge = page.Challenge;
+        var blocked1020 = page.Blocked1020;
+        var blockedPage = page.BlockedPage;
         return $"HTTP/{response.Version} ; Content-Type={contentType} ; Content-Encoding={contentEncoding} ; " +
                $"Retry-After={retryAfter} ; redirection={redirected} ; hôte changé={hostChanged} ; " +
                $"Cloudflare={IsCloudflare(response)} ; CF-Ray={ray} ; cf-mitigated={mitigation} ; " +
                $"HTML={html} ; indices challenge={challenge} ; indice blocage 1020={blocked1020} ; " +
                $"indice page de blocage={blockedPage}.";
+    }
+
+    /// <summary>
+    /// Page de blocage Cloudflare : refus HTTP 403/503 servi en HTML avec un marqueur de blocage.
+    /// </summary>
+    private static bool IsBlockPage(HttpResponseMessage response, string body)
+    {
+        if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable))
+            return false;
+        if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "text/html",
+                StringComparison.OrdinalIgnoreCase))
+            return false;
+        var page = InspectPage(body);
+        return page.Blocked1020 || page.BlockedPage;
+    }
+
+    private readonly record struct PageEvidence(bool Html, bool Challenge, bool Blocked1020, bool BlockedPage);
+
+    private static PageEvidence InspectPage(string body)
+    {
+        var sample = body.AsSpan(0, Math.Min(body.Length, 16_384));
+        return new PageEvidence(
+            sample.Contains("<html", StringComparison.OrdinalIgnoreCase) ||
+            sample.Contains("<!doctype html", StringComparison.OrdinalIgnoreCase),
+            sample.Contains("cf-chl-", StringComparison.OrdinalIgnoreCase) ||
+            sample.Contains("<title>Just a moment", StringComparison.OrdinalIgnoreCase),
+            sample.Contains("error code 1020", StringComparison.OrdinalIgnoreCase) ||
+            sample.Contains("cf-error-code\">1020", StringComparison.OrdinalIgnoreCase),
+            sample.Contains("sorry, you have been blocked", StringComparison.OrdinalIgnoreCase) ||
+            sample.Contains("why have i been blocked", StringComparison.OrdinalIgnoreCase) ||
+            sample.Contains("attention required! | cloudflare", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsCloudflare(HttpResponseMessage response) =>
@@ -627,9 +748,17 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     {
         if (IsSuccess(response))
             return;
+        var responseCode = TryResponseCode(response) ?? "absent";
+        var errorCode = TryErrorCode(response) ?? "absent";
+        var description = TryErrorDescription(response) is { } text ? $" « {text} »" : string.Empty;
+        if (string.Equals(errorCode, "7999", StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"Bluelink a refusé l'appel (responseCode={responseCode}, errorCode=7999).{description} " +
+                "Ce code est un refus générique du serveur : le véhicule n'expose pas les trajets EV " +
+                "(véhicule non électrique, service absent de l'application ou subscription inactive) " +
+                "ou le service est momentanément indisponible. Vérifiez le Vehicle ID, puis réessayez plus tard.");
         throw new InvalidOperationException(
-            $"Bluelink a refusé l'appel (responseCode={TryResponseCode(response) ?? "absent"}, " +
-            $"errorCode={TryErrorCode(response) ?? "absent"}).");
+            $"Bluelink a refusé l'appel (responseCode={responseCode}, errorCode={errorCode}).{description}");
     }
 
     private static bool IsSuccess(JsonElement response) =>
@@ -655,7 +784,14 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
     private static string? TryErrorCode(JsonElement response) =>
         response.TryGetProperty("error", out var error) &&
         error.TryGetProperty("errorCode", out var code)
-            ? code.GetString()
+            ? code.ValueKind == JsonValueKind.Number ? code.GetRawText() : code.GetString()
+            : null;
+
+    private static string? TryErrorDescription(JsonElement response) =>
+        response.TryGetProperty("error", out var error) &&
+        error.TryGetProperty("errorDesc", out var description) &&
+        description.ValueKind == JsonValueKind.String
+            ? description.GetString()
             : null;
 
     private static IEnumerable<string> RootKeys(JsonElement root) =>
@@ -670,6 +806,26 @@ public sealed class BluelinkModule : IPlugin, IPluginInstanceProvider
             trips.ValueKind == JsonValueKind.Array)
             return trips.GetArrayLength();
         return 0;
+    }
+
+    /// <summary>
+    /// Développe les jetons du champ Vehicle ID et refuse un gabarit non résolu : envoyé tel quel,
+    /// un texte comme <c>{{$eg.variable…}}</c> déclenche une page de blocage Cloudflare au lieu
+    /// d'une réponse Bluelink.
+    /// </summary>
+    private static string ExpandVehicleId(string? value, IPluginHost host)
+    {
+        var vehicleId = host.ExpandTemplate(value ?? string.Empty).Trim();
+        if (vehicleId.Contains("{{", StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                "Le Vehicle ID de l'action Bluelink contient un gabarit « {{…}} » non développé : " +
+                "la variable visée est vide ou son chemin est incorrect. Indiquez l'identifiant interne " +
+                "du véhicule (voir la liste des véhicules) ou laissez le champ vide pour un compte à un seul véhicule.");
+        if (vehicleId.IndexOfAny(['\r', '\n']) >= 0)
+            throw new InvalidOperationException(
+                "Le Vehicle ID de l'action Bluelink contient un saut de ligne : " +
+                "saisissez un seul identifiant interne.");
+        return vehicleId;
     }
 
     private static string SelectSingleVehicleId(JsonElement response)

@@ -1344,6 +1344,23 @@ public partial class MainWindow
             throw new InvalidOperationException($"Le plugin {plugin.Name} est désactivé.");
     }
 
+
+    /// <summary>
+    /// Vérifie qu'une action de plugin peut s'exécuter hors d'une macro. Les actions liées a un
+    /// démarrage exigent l'instance choisie dans la ligne de macro : elles sont refusées ici.
+    /// </summary>
+    private void EnsurePluginActionEnabled(IPlugin plugin, string actionId)
+    {
+        if (plugin is IPluginInstanceProvider provider && provider.RequiresInstance(actionId))
+            throw new InvalidOperationException(
+                $"L'action {plugin.Name}/{actionId} dépend d'un démarrage : ajoutez-la à une macro " +
+                "pour choisir l'instance.");
+        var configurations = PluginStartups.Where(configuration =>
+            string.Equals(configuration.PluginId, plugin.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (configurations.Length > 0 && configurations.All(configuration => !configuration.IsEnabled))
+            throw new InvalidOperationException($"Le plugin {plugin.Name} est désactivé.");
+    }
+
     private void RefreshPluginDescriptions(IEnumerable<MacroDefinition> macros)
     {
         foreach (var action in macros.SelectMany(macro => macro.Actions).Concat(StartupActions)
@@ -1863,6 +1880,15 @@ public partial class MainWindow
                     throw "La clé de notification doit être une chaîne."
                 }
                 $null = $this.InvokeHost('Notify', $Title, $Message, $Key)
+            }
+            $eg | Add-Member -MemberType ScriptMethod -Name RunAction -Value {
+                param([string]$Plugin, [string]$ActionId, [AllowNull()][object]$Value = $null,
+                      [AllowNull()][string]$Target = '')
+                if ([string]::IsNullOrWhiteSpace($Plugin) -or [string]::IsNullOrWhiteSpace($ActionId)) {
+                    throw "Le nom du plugin et l'identifiant de l'action sont obligatoires."
+                }
+                $payload = @{ ActionId = $ActionId; Value = $Value; Target = [string]$Target }
+                return ,($this.InvokeHost('Action', $Plugin, $payload))
             }
             try {
             {{script}}

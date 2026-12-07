@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\Plugins\Scheduler\Scheduler.csproj" />
     <ProjectReference Include="..\..\Plugins\ProcessWatcher\ProcessWatcher.csproj" />
     <ProjectReference Include="..\..\Plugins\WebRequest\WebRequest.csproj" />
+    <ProjectReference Include="..\..\Plugins\PostgreSQL\PostgreSQL.csproj" />
     <ProjectReference Include="..\..\Plugins\OAuth2\OAuth2.csproj" />
     <ProjectReference Include="..\..\Plugins\Bluelink\Bluelink.csproj" />
   </ItemGroup>

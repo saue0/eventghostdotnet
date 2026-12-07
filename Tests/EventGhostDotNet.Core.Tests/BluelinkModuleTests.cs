@@ -200,6 +200,40 @@ public sealed class BluelinkModuleTests
         Assert.DoesNotContain("password-secret", joinedLogs);
     }
 
+    [Fact]
+    public async Task Une_erreur_7999_est_signalee_avec_la_description_du_serveur()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");
+        try
+        {
+            var secrets = new BluelinkSecretStore(directory);
+            await secrets.UpdateAsync("account", _ =>
+                new BluelinkSecrets("user", "password-secret", "client-secret", "stable-device",
+                    "access-secret", "refresh-secret", DateTimeOffset.UtcNow.AddHours(1)));
+            var handler = new StubHandler("""{"error":{"errorCode":"7999","errorDesc":"We apologize, but your request could not be processed. Please try again later."},"responseHeader":{"responseCode":1,"responseDesc":"Failure"}}""");
+            await using var module = new BluelinkModule(new HttpClient(handler), secrets);
+            var host = new Host();
+            await StartAccount(module, host, "mybluelink.ca");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                module.ExecuteActionAsync(new PluginActionData("GetEvTripDetails", "vehicle-1234", "account"),
+                    host, CancellationToken.None));
+
+            Assert.Contains("errorCode=7999", error.Message);
+            Assert.Contains("request could not be processed", error.Message);
+            Assert.Contains("refus générique", error.Message);
+            Assert.Equal("https://mybluelink.ca/tods/api/alerts/maintenance/evTripDetails",
+                handler.RequestUri?.AbsoluteUri);
+            Assert.Equal("vehicle-1234", handler.Header("vehicleId"));
+            Assert.DoesNotContain("access-secret", error.Message);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("2a03b3f31c4d93fa-YUL", "CF-Ray=2a03b3f31c4d93fa-YUL")]
     [InlineData("access-secret", "CF-Ray=présent (masqué)")]
@@ -638,6 +672,179 @@ public sealed class BluelinkModuleTests
         }
     }
 
+    [Fact]
+    public async Task Le_vehicle_id_developpe_depuis_une_variable_est_envoye()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");
+        try
+        {
+            var secrets = new BluelinkSecretStore(directory);
+            await secrets.UpdateAsync("account", _ =>
+                new BluelinkSecrets("user@example.test", "password-secret", "client-secret", "stable-device",
+                    "access-secret", "refresh-secret", DateTimeOffset.UtcNow.AddHours(1)));
+            var handler = new StubHandler("""{"responseHeader":{"responseCode":0},"result":{"tripdetails":[]}}""");
+            await using var module = new BluelinkModule(new HttpClient(handler), secrets);
+            var host = new Host { Expand = _ => "vehicle-1234" };
+            await StartAccount(module, host, "mybluelink.ca");
+
+            await module.ExecuteActionAsync(
+                new PluginActionData("GetEvTripDetails",
+                    "{{$eg.variable.vehicules.result.vehicles[0].vehicleId}}", "account"),
+                host, CancellationToken.None);
+
+            Assert.Equal("vehicle-1234", handler.Header("vehicleId"));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Un_vehicle_id_non_developpe_est_refuse_sans_appel()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");
+        try
+        {
+            var secrets = new BluelinkSecretStore(directory);
+            await secrets.UpdateAsync("account", _ =>
+                new BluelinkSecrets("user@example.test", "password-secret", "client-secret", "stable-device",
+                    "access-secret", "refresh-secret", DateTimeOffset.UtcNow.AddHours(1)));
+            var calls = 0;
+            var handler = new DelegateHandler((_, _) =>
+            {
+                calls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+            });
+            await using var module = new BluelinkModule(new HttpClient(handler), secrets);
+            var host = new Host();
+            await StartAccount(module, host, "mybluelink.ca");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                module.ExecuteActionAsync(
+                    new PluginActionData("GetEvTripDetails",
+                        "{{$eg.variable.vehicules.result.vehicles[0].vehicleId}}", "account"),
+                    host, CancellationToken.None));
+
+            Assert.Contains("non développé", error.Message);
+            Assert.Equal(0, calls);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Une_page_de_blocage_cloudflare_remplace_le_client_http_et_reessaye()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");
+        try
+        {
+            var secrets = new BluelinkSecretStore(directory);
+            await secrets.UpdateAsync("account", _ =>
+                new BluelinkSecrets("user@example.test", "password-secret", "client-secret", "stable-device",
+                    "access-secret", "refresh-secret", DateTimeOffset.UtcNow.AddHours(1)));
+            var blockedCalls = 0;
+            var blocked = new DelegateHandler((_, _) =>
+            {
+                blockedCalls++;
+                return Task.FromResult(BlockedResponse());
+            });
+            var healthyCalls = 0;
+            var healthy = new DelegateHandler((_, _) =>
+            {
+                healthyCalls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"responseHeader":{"responseCode":0},"result":{"tripdetails":[{"distance":3.5}]}}""")
+                });
+            });
+            var replacements = new Queue<HttpClient>([new HttpClient(healthy)]);
+            await using var module = new BluelinkModule(
+                new HttpClient(blocked), secrets, null, () => replacements.Dequeue());
+            var host = new Host();
+            await StartAccount(module, host, "mybluelink.ca");
+
+            await module.ExecuteActionAsync(
+                new PluginActionData("GetEvTripDetails", "vehicle-1234", "account"),
+                host, CancellationToken.None);
+
+            Assert.Equal(1, blockedCalls);
+            Assert.Equal(1, healthyCalls);
+            Assert.Equal(3.5, Assert.IsType<JsonElement>(host.Result)
+                .GetProperty("result").GetProperty("tripdetails")[0].GetProperty("distance").GetDouble());
+            var logs = string.Join('\n', host.Logs);
+            Assert.Contains("client HTTP remplacé", logs);
+            Assert.DoesNotContain("password-secret", logs);
+            Assert.DoesNotContain("access-secret", logs);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Un_blocage_persistant_echoue_apres_un_seul_nouvel_essai()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"eg-bluelink-{Guid.NewGuid():N}");
+        try
+        {
+            var secrets = new BluelinkSecretStore(directory);
+            await secrets.UpdateAsync("account", _ =>
+                new BluelinkSecrets("user", "password-secret", "client-secret", "device",
+                    "access-secret", "refresh-secret", DateTimeOffset.UtcNow.AddHours(1)));
+            var calls = 0;
+            var blocked = new DelegateHandler((_, _) =>
+            {
+                calls++;
+                return Task.FromResult(BlockedResponse());
+            });
+            await using var module = new BluelinkModule(
+                new HttpClient(blocked), secrets, null, () => new HttpClient(blocked));
+            var host = new Host();
+            await StartAccount(module, host, "mybluelink.ca");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                module.ExecuteActionAsync(new PluginActionData("GetVehicles", "", "account"),
+                    host, CancellationToken.None));
+
+            Assert.Contains("HTTP 403", error.Message);
+            Assert.Contains("blocage Cloudflare persiste", error.Message);
+            Assert.Equal(2, calls);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Le_client_http_du_plugin_ne_reprend_pas_les_sessions_tls()
+    {
+        using var handler = BluelinkModule.CreateHttpHandler();
+
+        Assert.False(handler.SslOptions.AllowTlsResume);
+    }
+
+    private static HttpResponseMessage BlockedResponse()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.Forbidden)
+        {
+            Content = GzipContent(
+                "<!doctype html><html><title>Attention Required! | Cloudflare</title>" +
+                "<h2>Why have I been blocked?</h2></html>", "text/html")
+        };
+        response.Headers.TryAddWithoutValidation("CF-Ray", "2a03b3f31c4d93fa-YUL");
+        return response;
+    }
+
     private static Task StartAccount(BluelinkModule module, Host host, string authority)
     {
         var settings = JsonSerializer.Serialize(new
@@ -693,6 +900,8 @@ public sealed class BluelinkModuleTests
 
     private sealed class Host(IPluginUserInterface? userInterface = null) : IPluginHost
     {
+        public Func<string, string>? Expand { get; init; }
+        public string ExpandTemplate(string template) => Expand?.Invoke(template) ?? template;
         public IPluginUserInterface UserInterface => userInterface ?? throw new NotSupportedException();
         public List<string> Logs { get; } = [];
         public object? Result { get; set; }

@@ -31,7 +31,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <BuiltInPluginProject Include="Plugins\Display\Display.csproj;Plugins\Logitech\Logitech.csproj;Plugins\SystemTrayMenu\SystemTrayMenu.csproj;Plugins\Wallpaper\Wallpaper.csproj;Plugins\Scheduler\Scheduler.csproj;Plugins\FileWatcher\FileWatcher.csproj;Plugins\ProcessWatcher\ProcessWatcher.csproj;Plugins\WebRequest\WebRequest.csproj;Plugins\OAuth2\OAuth2.csproj;Plugins\Bluelink\Bluelink.csproj" />
+    <BuiltInPluginProject Include="Plugins\Display\Display.csproj;Plugins\Logitech\Logitech.csproj;Plugins\SystemTrayMenu\SystemTrayMenu.csproj;Plugins\Wallpaper\Wallpaper.csproj;Plugins\Scheduler\Scheduler.csproj;Plugins\FileWatcher\FileWatcher.csproj;Plugins\ProcessWatcher\ProcessWatcher.csproj;Plugins\WebRequest\WebRequest.csproj;Plugins\OAuth2\OAuth2.csproj;Plugins\Bluelink\Bluelink.csproj;Plugins\PostgreSQL\PostgreSQL.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -54,6 +54,13 @@
           DestinationFiles="@(BuiltInPluginAssemblies->'$(OutDir)Plugins\%(Filename)\%(Filename)%(Extension)')" />
     <Copy SourceFiles="@(BuiltInPluginAssemblies->'%(RootDir)%(Directory)%(Filename).deps.json')"
           DestinationFiles="@(BuiltInPluginAssemblies->'$(OutDir)Plugins\%(Filename)\%(Filename).deps.json')" />
+    <!-- Npgsql est une dépendance NuGet du plugin PostgreSQL : le chargeur la résout depuis le
+         dossier du plugin, à côté de son .deps.json. PluginContracts reste fourni par l'application. -->
+    <ItemGroup>
+      <PostgreSqlPluginDependency Include="Plugins\PostgreSQL\bin\$(Configuration)\net11.0\*.dll"
+                                  Exclude="Plugins\PostgreSQL\bin\$(Configuration)\net11.0\PluginContracts.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PostgreSqlPluginDependency)" DestinationFolder="$(OutDir)Plugins\PostgreSQL" />
     <GetFileHash Files="@(BuiltInPluginAssemblies)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="BuiltInPluginHashedAssembly" />
     </GetFileHash>
@@ -74,6 +81,12 @@
           DestinationFolder="$(PublishDir)Plugins\%(Filename)" />
     <Copy SourceFiles="@(PublishedPluginAssembly->'%(RootDir)%(Directory)%(Filename).deps.json')"
           DestinationFolder="$(PublishDir)Plugins\%(Filename)" />
+    <!-- Npgsql est une dépendance NuGet du plugin PostgreSQL : elle doit accompagner le plugin publié. -->
+    <ItemGroup>
+      <PostgreSqlPublishedDependency Include="Plugins\PostgreSQL\bin\$(Configuration)\net11.0\*.dll"
+                                     Exclude="Plugins\PostgreSQL\bin\$(Configuration)\net11.0\PluginContracts.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PostgreSqlPublishedDependency)" DestinationFolder="$(PublishDir)Plugins\PostgreSQL" />
     <GetFileHash Files="@(PublishedPluginAssembly)" Algorithm="SHA256">
       <Output TaskParameter="Items" ItemName="PublishedPluginHashedAssembly" />
     </GetFileHash>

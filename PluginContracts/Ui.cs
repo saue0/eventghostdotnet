@@ -11,7 +11,23 @@ public sealed record UiDialog(
     string Title,
     IReadOnlyList<UiNode> Body,
     string SubmitLabel = "Enregistrer",
-    Func<UiResult, string?>? Validate = null);
+    Func<UiResult, string?>? Validate = null,
+    UiDialogAction? Action = null);
+
+/// <summary>
+/// Retour d'un <see cref="UiDialogAction"/> : le message est affiché par l'hôte, et
+/// <see cref="IsError"/> choisit simplement l'icône (avertissement ou information).
+/// </summary>
+public sealed record UiActionFeedback(string Message, bool IsError = false);
+
+/// <summary>
+/// Bouton secondaire d'une boîte de dialogue, placé à côté d'Annuler. Il reçoit les valeurs saisies
+/// au moment du clic et retourne un message sans fermer la boîte : un plugin peut ainsi vérifier une
+/// connexion, un chemin ou un service avant d'enregistrer.
+/// </summary>
+public sealed record UiDialogAction(
+    string Label,
+    Func<IReadOnlyDictionary<string, string>, UiActionFeedback> Run);
 
 /// <summary>Élément d'une boîte de dialogue déclarative.</summary>
 public abstract record UiNode;

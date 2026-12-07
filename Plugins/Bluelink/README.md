@@ -48,7 +48,13 @@ Configurez le `Vehicle ID` interne du véhicule, ou laissez-le vide si le compte
 {{$eg.result.result.tripdetails[0].distance}}
 ```
 
+Le champ accepte les jetons de macro, par exemple `{{$eg.variable.vehicules.result.vehicles[0].vehicleId}}` ; ils sont développés à l'exécution. Un gabarit non développé ou un identifiant sur plusieurs lignes est refusé avant l'appel : envoyé tel quel, il produit une page de blocage Cloudflare `403` au lieu d'une réponse Bluelink.
+
 L'action **Bluelink — lister les véhicules** appelle `vhcllst` et retourne la liste complète. Elle permet de relever le `vehicleId` lorsque le compte contient plusieurs véhicules.
+
+### Refus `7999`
+
+Le code `errorCode=7999` (`responseCode=1`) est le refus générique du serveur Hyundai : « your request could not be processed ». Il ne signale pas un format de requête invalide — l'appel reprend les en-têtes et l'URL de l'application officielle — mais un véhicule qui n'expose pas les trajets EV (non électrique, service absent de l'application Bluelink ou abonnement inactif) ou un service momentanément indisponible. Le message d'erreur reprend la description du serveur et invite à vérifier le `Vehicle ID` avant de réessayer. Un `Vehicle ID` absent de la réponse de `vhcllst`, ou des trajets jamais affichés dans l'application mobile, produisent le même refus.
 
 ## Diagnostics
 
@@ -57,6 +63,12 @@ Les niveaux Debug inscrivent l'endpoint et sa durée, le code HTTP/API, la taill
 Pour une réponse non JSON autre que HTTP 429, le journal Debug indique aussi la version HTTP, le type et l'encodage du contenu, `Retry-After`, une éventuelle redirection et des indices de challenge ou de blocage Cloudflare, notamment les indices de pages de blocage standard. Un identifiant `CF-Ray` au format reconnu est affiché pour faciliter le diagnostic auprès du fournisseur ; toute valeur inattendue est masquée. Ces indices ne prouvent pas à eux seuls la cause du refus. Aucun extrait du corps ni cookie n'est journalisé.
 
 Les réponses `gzip` et `deflate` sont décompressées avant l'analyse, y compris les pages d'erreur HTTP.
+
+### Page de blocage Cloudflare
+
+Un refus `403` (ou `503`) servi en HTML avec un marqueur de blocage Cloudflare est traité comme un incident du client HTTP et non comme une erreur de configuration. Le module remplace alors son client par un client neuf — nouvelles connexions et nouvelle session TLS — et rejoue la requête une seule fois : le blocage reste attaché aux connexions du client courant, ce qui explique qu'un redémarrage de l'application débloque les appels. Si le nouvel essai est encore bloqué, l'action échoue avec un message invitant à réessayer quelques minutes plus tard ; aucun autre essai n'est effectué pour cette exécution.
+
+Cette reprise de zéro suppose de ne pas réutiliser la session TLS du client bloqué. .NET conserve les sessions TLS resumables dans un cache de credentials partagé par tout le processus, et l'option `AllowTlsResume` entre dans la clé de ce cache : un `HttpClient` neuf reprendrait sinon la même session, tant que le billet accordé par le serveur reste valide. Le plugin désactive donc la reprise de session (`AllowTlsResume = false`) : chaque connexion effectue une poignée de main TLS complète, au prix d'un aller-retour supplémentaire par nouvelle connexion.
 
 ## Limitation des requêtes
 
