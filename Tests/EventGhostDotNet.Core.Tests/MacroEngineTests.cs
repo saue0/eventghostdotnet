@@ -65,6 +65,49 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task Modification_du_delai_concerne_les_demandes_qui_demarrent_ensuite()
+    {
+        var queue = new MacroExecutionQueue(TimeSpan.FromSeconds(1));
+        var firstRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstDetached = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondDetached = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.LongExecutionDetached += delay =>
+        {
+            if (delay == TimeSpan.FromSeconds(1))
+                firstDetached.TrySetResult(delay);
+            else
+                secondDetached.TrySetResult(delay);
+        };
+        var first = queue.EnqueueAsync(() => firstRelease.Task, CancellationToken.None);
+        var second = queue.EnqueueAsync(() =>
+        {
+            secondStarted.SetResult();
+            return secondRelease.Task;
+        }, CancellationToken.None);
+        var third = queue.EnqueueAsync(() => Task.CompletedTask, CancellationToken.None);
+        try
+        {
+            queue.DetachAfter = TimeSpan.FromMilliseconds(40);
+            await Task.Delay(100);
+            Assert.False(secondStarted.Task.IsCompleted);
+            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await third.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(TimeSpan.FromSeconds(1), await firstDetached.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(TimeSpan.FromMilliseconds(40), await secondDetached.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.False(first.IsCompleted);
+            Assert.False(second.IsCompleted);
+        }
+        finally
+        {
+            firstRelease.TrySetResult();
+            secondRelease.TrySetResult();
+            await Task.WhenAll(first, second, third).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    [Fact]
     public async Task File_ignore_les_demandes_annulees_sans_laisser_passer_les_suivantes()
     {
         var queue = new MacroExecutionQueue();

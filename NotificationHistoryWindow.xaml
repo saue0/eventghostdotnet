@@ -11,7 +11,7 @@
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource WindowBackgroundBrush}">
-    <DockPanel Margin="14">
+    <DockPanel Margin="16">
         <TextBlock DockPanel.Dock="Top"
                    Margin="0,0,0,10"
                    TextWrapping="Wrap"
@@ -20,11 +20,9 @@
         <StackPanel DockPanel.Dock="Bottom"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
-                    Margin="0,10,0,0">
+                    Margin="0,12,0,0">
             <Button Content="Fermer"
                     IsCancel="True"
-                    MinWidth="90"
-                    Padding="10,4"
                     Click="Close_Click"/>
         </StackPanel>
         <ListBox x:Name="HistoryList"
@@ -39,6 +37,7 @@
                                 Margin="6,0,0,0"
                                 Width="20"
                                 Height="20"
+                                MinHeight="0"
                                 Padding="0"
                                 Focusable="False"
                                 ToolTip="Retirer de l'historique"

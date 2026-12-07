@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,6 +7,7 @@ using EventGhostDotNet.Core.Macros;
 using EventGhostDotNet.PluginContracts;
 using EventGhostDotNet.Ui;
 using Xunit;
+using static EventGhostDotNet.Wpf.Tests.WpfTestHelper;
 
 namespace EventGhostDotNet.Wpf.Tests;
 
@@ -229,19 +229,45 @@ public class ActionMessageWindowTests
         });
     }
 
-    private static void RunOnSta(Action action)
+    [Fact]
+    public void Selection_action_respecte_les_marges_et_positionne_les_boutons_en_bas()
     {
-        Exception? error = null;
-        var thread = new Thread(() =>
+        RunOnSta(() =>
         {
-            try { action(); }
-            catch (Exception exception) { error = exception; }
+            var selector = new ComboBox { ItemsSource = new[] { "Journaliser" }, SelectedIndex = 0 };
+            selector.Style = new Style(typeof(ComboBox))
+            {
+                Setters = { new Setter(FrameworkElement.MarginProperty, new Thickness(0, 0, 0, 8)) }
+            };
+            var dialog = MainWindow.CreateActionKindDialog(null, selector);
+            Assert.Equal(ResizeMode.NoResize, dialog.ResizeMode);
+            Assert.Equal(SizeToContent.WidthAndHeight, dialog.SizeToContent);
+            var layout = Assert.IsType<DockPanel>(dialog.Content);
+            var buttons = Assert.IsType<StackPanel>(layout.Children[0]);
+            var fields = Assert.IsType<StackPanel>(layout.Children[1]);
+            var label = Assert.IsType<TextBlock>(fields.Children[0]);
+            Assert.Same(selector, fields.Children[1]);
+            Assert.Equal("Journaliser", selector.SelectedItem);
+            Assert.True(Assert.IsType<Button>(buttons.Children[0]).IsCancel);
+            Assert.True(Assert.IsType<Button>(buttons.Children[1]).IsDefault);
+            layout.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            layout.Arrange(new Rect(layout.DesiredSize));
+            layout.UpdateLayout();
+            var offset = System.Windows.Media.VisualTreeHelper.GetOffset(layout);
+            Assert.Equal(16, offset.X, 3);
+            Assert.Equal(16, offset.Y, 3);
+            Assert.Equal(300, layout.ActualWidth, 3);
+            var labelPosition = label.TranslatePoint(new Point(), layout);
+            var selectorPosition = selector.TranslatePoint(new Point(), layout);
+            var buttonPosition = buttons.TranslatePoint(new Point(), layout);
+            Assert.Equal(0, labelPosition.X, 3);
+            Assert.Equal(0, labelPosition.Y, 3);
+            Assert.Equal(0, selectorPosition.X, 3);
+            Assert.Equal(layout.ActualWidth, selectorPosition.X + selector.ActualWidth, 3);
+            Assert.Equal(layout.ActualWidth, buttonPosition.X + buttons.ActualWidth, 3);
+            Assert.Equal(layout.ActualHeight, buttonPosition.Y + buttons.ActualHeight, 3);
+            Assert.Equal(12, buttonPosition.Y - (selectorPosition.Y + selector.ActualHeight), 3);
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (error is not null)
-            ExceptionDispatchInfo.Capture(error).Throw();
     }
 
     private static void PumpUntilComplete(Task task, Dispatcher dispatcher)

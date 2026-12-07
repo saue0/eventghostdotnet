@@ -23,8 +23,7 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 440 };
         panel.Children.Add(new TextBlock
@@ -35,7 +34,7 @@ public partial class MainWindow
         });
         var list = new ListBox { Height = 140, Margin = new Thickness(0, 0, 0, 10) };
         var name = new TextBox { Margin = new Thickness(0, 0, 0, 10) };
-        var value = new PasswordInput { Margin = new Thickness(0, 0, 0, 10) };
+        var value = new PasswordInput { Margin = new Thickness(0) };
         panel.Children.Add(list);
         panel.Children.Add(new TextBlock { Text = "Nom :", Margin = new Thickness(0, 0, 0, 4) });
         panel.Children.Add(name);
@@ -59,8 +58,7 @@ public partial class MainWindow
         buttons.Children.Add(save);
         buttons.Children.Add(remove);
         buttons.Children.Add(close);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         void Refresh() => list.ItemsSource = _secretVault.GetNames();
         void ShowError(Exception exception) =>

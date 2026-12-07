@@ -2135,17 +2135,6 @@ public partial class MainWindow
 
     private ActionChoice? PromptForActionKind()
     {
-        var dialog = new Window
-        {
-            Title = "Ajouter une action",
-            Owner = this,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.NoResize,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            Padding = new Thickness(18)
-        };
-        var panel = new StackPanel { Width = 300 };
-        panel.Children.Add(new TextBlock { Text = "Type d'action :", Margin = new Thickness(0, 0, 0, 8) });
         var choices = new List<ActionChoice>
         {
             new(MacroActionKind.Log, "Journaliser"),
@@ -2189,24 +2178,39 @@ public partial class MainWindow
         {
             HeaderTemplate = (DataTemplate)FindResource("ActionChoiceGroupHeaderTemplate")
         });
+        var dialog = CreateActionKindDialog(this, selector);
+
+        return dialog.ShowDialog() == true && selector.SelectedItem is ActionChoice choice
+            ? choice
+            : null;
+    }
+
+    internal static Window CreateActionKindDialog(Window? owner, ComboBox selector)
+    {
+        var dialog = new Window
+        {
+            Title = "Ajouter une action",
+            Owner = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            SizeToContent = SizeToContent.WidthAndHeight
+        };
+        var panel = new StackPanel { Width = 300 };
+        panel.Children.Add(new TextBlock { Text = "Type d'action :", Margin = new Thickness(0, 0, 0, 8) });
+        selector.Margin = new Thickness(0);
         panel.Children.Add(selector);
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 14, 0, 0)
+            HorizontalAlignment = HorizontalAlignment.Right
         };
         var cancel = new Button { Content = "Annuler", IsCancel = true };
         var add = new Button { Content = "Ajouter", IsDefault = true };
         add.Click += (_, _) => dialog.DialogResult = true;
         buttons.Children.Add(cancel);
         buttons.Children.Add(add);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
-
-        return dialog.ShowDialog() == true && selector.SelectedItem is ActionChoice choice
-            ? choice
-            : null;
+        SetActionDialogContent(dialog, panel, buttons);
+        return dialog;
     }
 
     private static IEnumerable<ActionChoice> CreatePluginActionChoices(

@@ -687,7 +687,7 @@ public static class AvaloniaUiDialogRenderer
             MinWidth = 320,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        var panel = new StackPanel { Margin = new Thickness(18), Spacing = 16 };
+        var panel = new StackPanel { Margin = new Thickness(16), Spacing = 12 };
         panel.Children.Add(new TextBlock
         {
             Text = message,

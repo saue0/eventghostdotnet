@@ -65,16 +65,17 @@ public partial class MainWindow
             MinWidth = 600,
             MinHeight = 400
         };
-        var layout = new DockPanel { Margin = new Thickness(10) };
         var close = new Button
         {
             Content = "Fermer",
-            IsCancel = true,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
-            Margin = new Thickness(0, 8, 0, 0)
+            IsCancel = true
         };
-        DockPanel.SetDock(close, Dock.Bottom);
-        layout.Children.Add(close);
+        var buttons = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+        };
+        buttons.Children.Add(close);
 
         var columns = new Grid();
         columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
@@ -96,8 +97,7 @@ public partial class MainWindow
         Grid.SetColumn(content, 1);
         columns.Children.Add(list);
         columns.Children.Add(content);
-        layout.Children.Add(columns);
-        dialog.Content = layout;
+        SetActionDialogContent(dialog, columns, buttons);
 
         list.SelectionChanged += (_, _) => LoadDocumentation(list.SelectedItem as HelpDocument);
 

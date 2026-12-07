@@ -6,6 +6,7 @@ Ce document décrit les macros, actions et événements fournis par l’applicat
 
 Les macros et leurs déclencheurs sont configurés par l’utilisateur ; il n’existe pas de bibliothèque de macros système prédéfinies.
 
+- Dans **Fichier > Préférences des macros**, le délai de passage en arrière-plan est configurable en secondes (30 secondes par défaut). Une demande qui dépasse ce délai continue son exécution sans bloquer les demandes suivantes. Le nouveau délai s'applique aux demandes qui démarrent après la modification.
 - **Démarrage** est une séquence spéciale d’actions, distincte des macros. Elle s’exécute au démarrage de l’application et après le chargement ou le rechargement de la configuration, après l’initialisation des plugins actifs.
 - **Bienvenue** est un exemple ajouté à une nouvelle configuration. Il écoute `Demo.Start` et écrit un message dans le journal ; ce n’est pas une macro système.
 

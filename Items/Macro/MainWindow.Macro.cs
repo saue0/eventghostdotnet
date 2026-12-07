@@ -74,8 +74,7 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(18)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 360 };
         panel.Children.Add(new TextBlock
@@ -89,7 +88,7 @@ public partial class MainWindow
             ItemsSource = destinationGroups,
             DisplayMemberPath = nameof(MacroGroup.Name),
             SelectedIndex = 0,
-            Margin = new Thickness(0, 0, 0, 12)
+            Margin = new Thickness(0)
         };
         panel.Children.Add(groupPicker);
         var buttons = new StackPanel
@@ -101,8 +100,7 @@ public partial class MainWindow
         var move = new Button { Content = "Déplacer", IsDefault = true };
         move.Click += (_, _) => dialog.DialogResult = true;
         buttons.Children.Add(move);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
         if (dialog.ShowDialog() != true || groupPicker.SelectedItem is not MacroGroup destinationGroup)
             return;
 
@@ -266,15 +264,14 @@ public partial class MainWindow
     {
         var nameBox = new TextBox { Text = macro.Name, Padding = new Thickness(6) };
         var eventNames = new ObservableCollection<string>(macro.EventNames);
-        var eventNameBox = new TextBox { Padding = new Thickness(6), MinWidth = 250 };
+        var eventNameBox = new TextBox { Padding = new Thickness(6) };
         var dialog = new Window
         {
             Title = isCreating ? "Nouvelle macro" : "Modifier la macro",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(16)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 420 };
         panel.Children.Add(new TextBlock { Text = "Nom de la macro :", Margin = new Thickness(0, 0, 0, 5) });
@@ -327,8 +324,7 @@ public partial class MainWindow
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 14, 0, 0)
+            HorizontalAlignment = HorizontalAlignment.Right
         };
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button
@@ -353,8 +349,7 @@ public partial class MainWindow
             dialog.DialogResult = true;
         };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         return dialog.ShowDialog() == true
             ? (nameBox.Text.Trim(), eventNames.ToArray())

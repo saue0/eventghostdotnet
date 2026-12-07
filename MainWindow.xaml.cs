@@ -294,7 +294,6 @@ public partial class MainWindow : Window
     private readonly ConditionalWeakTable<ItemsControl, object> _treeConnectorParents = new();
     private ICollectionView? _logView;
     private readonly HashSet<Task> _activeMacroExecutions = [];
-    private static readonly TimeSpan LongMacroDetachDelay = TimeSpan.FromSeconds(5);
     private readonly MacroExecutionQueue _macroExecutionQueue;
     private CancellationTokenSource _sessionCancellation = new();
     private string _cleanConfiguration = string.Empty;
@@ -357,9 +356,11 @@ public partial class MainWindow : Window
         InitializeComponent();
         _startMinimizedFromCommandLine = startMinimizedFromCommandLine;
         _macroEngine = new MacroEngine(this);
-        _macroExecutionQueue = new MacroExecutionQueue(LongMacroDetachDelay, () => PostLog(
-            $"Une macro dépasse {LongMacroDetachDelay.TotalSeconds:0} s : elle continue en arrière-plan " +
-            "sans retenir les événements suivants."));
+        _macroExecutionQueue = new MacroExecutionQueue(
+            TimeSpan.FromSeconds(ConfigurationDocument.DefaultMacroDetachDelaySeconds));
+        _macroExecutionQueue.LongExecutionDetached += delay => PostLog(
+            $"Une macro dépasse {delay.TotalSeconds:0} s : elle continue en arrière-plan " +
+            "sans retenir les événements suivants.");
         _configurationStore = new ConfigurationStore(_configurationPath, JsonOptions);
         _logView = CollectionViewSource.GetDefaultView(_logEntries);
         _logView.Filter = item => item is EventLogEntry entry && ShouldShowLogEntry(entry);
@@ -1113,6 +1114,7 @@ public partial class MainWindow : Window
             StartupActions.Clear();
             _startupWindowMode = newConfiguration.StartupWindowMode;
             _powerShellPath = newConfiguration.PowerShellPath;
+            _macroExecutionQueue.DetachAfter = TimeSpan.FromSeconds(newConfiguration.MacroDetachDelaySeconds);
             foreach (var configuration in newConfiguration.PluginStartups)
                 PluginStartups.Add(configuration);
             foreach (var action in newConfiguration.StartupActions)
@@ -1202,8 +1204,7 @@ public partial class MainWindow : Window
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(18)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 380 };
         panel.Children.Add(new TextBlock
@@ -1248,7 +1249,7 @@ public partial class MainWindow : Window
                    @"(valeur EventGhostDotNet dans HKCU\Software\Microsoft\Windows\CurrentVersion\Run).",
             Foreground = EventGhostDotNet.Theme.AppTheme.GetBrush("MutedTextBrush", Brushes.Gray),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
+            Margin = new Thickness(0)
         });
 
         var buttons = new StackPanel
@@ -1264,8 +1265,7 @@ public partial class MainWindow : Window
         };
         save.Click += (_, _) => dialog.DialogResult = true;
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         var previousMode = _startupWindowMode;
         if (dialog.ShowDialog() != true)
@@ -1294,6 +1294,73 @@ public partial class MainWindow : Window
         }
     }
 
+    private void MacroPreferences_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = CreateMacroPreferencesDialog(this, (int)_macroExecutionQueue.DetachAfter!.Value.TotalSeconds,
+            out var delayBox);
+        if (dialog.ShowDialog() != true)
+            return;
+
+        var previous = _macroExecutionQueue.DetachAfter;
+        _macroExecutionQueue.DetachAfter = TimeSpan.FromSeconds(int.Parse(delayBox.Text, CultureInfo.CurrentCulture));
+        if (!SaveConfiguration())
+            _macroExecutionQueue.DetachAfter = previous;
+    }
+
+    internal static Window CreateMacroPreferencesDialog(Window? owner, int seconds, out TextBox delayBox)
+    {
+        var dialog = new Window
+        {
+            Title = "Préférences des macros",
+            Owner = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize
+        };
+        var panel = new StackPanel { Width = 420 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Délai avant le passage en arrière-plan (secondes) :",
+            Margin = new Thickness(0, 0, 0, 5)
+        });
+        var input = new TextBox
+        {
+            Text = seconds.ToString(CultureInfo.CurrentCulture),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        delayBox = input;
+        panel.Children.Add(input);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Après ce délai, les demandes suivantes peuvent démarrer sans attendre la fin de la macro. " +
+                   "La modification s'applique aux prochaines exécutions.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = EventGhostDotNet.Theme.AppTheme.GetBrush("MutedTextBrush", Brushes.Gray)
+        });
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
+        var save = new Button { Content = "Enregistrer", IsDefault = true };
+        save.Click += (_, _) =>
+        {
+            if (!int.TryParse(input.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var value) ||
+                value is < 1 or > ConfigurationDocument.MaxMacroDetachDelaySeconds)
+            {
+                MessageBox.Show(dialog,
+                    $"Saisissez un nombre entier entre 1 et {ConfigurationDocument.MaxMacroDetachDelaySeconds} secondes.",
+                    "Délai invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            dialog.DialogResult = true;
+        };
+        buttons.Children.Add(save);
+        SetActionDialogContent(dialog, panel, buttons);
+        return dialog;
+    }
+
     private void PowerShellPreferences_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new Window
@@ -1302,8 +1369,7 @@ public partial class MainWindow : Window
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize,
-            Padding = new Thickness(18)
+            ResizeMode = ResizeMode.NoResize
         };
         var panel = new StackPanel { Width = 520 };
         panel.Children.Add(new TextBlock
@@ -1342,7 +1408,7 @@ public partial class MainWindow : Window
                    "avec Windows PowerShell 5.1 et un avertissement est journalisé une fois par session.",
             Foreground = EventGhostDotNet.Theme.AppTheme.GetBrush("MutedTextBrush", Brushes.Gray),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
+            Margin = new Thickness(0)
         });
 
         void UpdateStatus()
@@ -1390,8 +1456,7 @@ public partial class MainWindow : Window
         buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
         var save = new Button { Content = "Enregistrer", IsDefault = true };
         buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
 
         save.Click += (_, _) =>
         {
@@ -1526,6 +1591,7 @@ public partial class MainWindow : Window
             var configuration = ReadConfiguration();
             _startupWindowMode = configuration.StartupWindowMode;
             _powerShellPath = configuration.PowerShellPath;
+            _macroExecutionQueue.DetachAfter = TimeSpan.FromSeconds(configuration.MacroDetachDelaySeconds);
             foreach (var startup in configuration.PluginStartups)
                 PluginStartups.Add(startup);
             foreach (var action in configuration.StartupActions)
@@ -1886,6 +1952,7 @@ public partial class MainWindow : Window
             StartupSectionExpanded = _startupSection.IsExpanded,
             StartupWindowMode = _startupWindowMode,
             Display = CaptureDisplaySettings(),
+            MacroDetachDelaySeconds = (int)_macroExecutionQueue.DetachAfter!.Value.TotalSeconds,
             PowerShellPath = _powerShellPath
         };
 

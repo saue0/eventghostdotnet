@@ -9,11 +9,17 @@ namespace EventGhostDotNet;
 public partial class LogPreviewWindow : Window
 {
     public const int MaximumLines = 200;
+    private readonly Func<IReadOnlyList<string>> _readTail;
 
-    public LogPreviewWindow()
+    public LogPreviewWindow() : this(DiagnosticLog.ApplicationLogPath, () => DiagnosticLog.ReadTail(MaximumLines))
+    {
+    }
+
+    internal LogPreviewWindow(string logPath, Func<IReadOnlyList<string>> readTail)
     {
         InitializeComponent();
-        PathText.Text = $"{DiagnosticLog.ApplicationLogPath} — {MaximumLines} dernières lignes maximum";
+        _readTail = readTail;
+        PathText.Text = $"{logPath} — {MaximumLines} dernières lignes maximum";
         RefreshPreview();
         // Le défilement demandé avant le rendu de la fenêtre n'est pas appliqué par WPF.
         Loaded += (_, _) => PreviewBox.ScrollToEnd();
@@ -40,7 +46,7 @@ public partial class LogPreviewWindow : Window
     {
         try
         {
-            var lines = DiagnosticLog.ReadTail(MaximumLines);
+            var lines = _readTail();
             PreviewBox.Text = lines.Count == 0
                 ? "Aucune entrée pour le moment."
                 : string.Join(Environment.NewLine, lines);

@@ -610,6 +610,7 @@ public partial class MainWindow
                 StartupActions.Clear();
                 _startupWindowMode = configuration.StartupWindowMode;
                 _powerShellPath = configuration.PowerShellPath;
+                _macroExecutionQueue.DetachAfter = TimeSpan.FromSeconds(configuration.MacroDetachDelaySeconds);
                 foreach (var startup in configuration.PluginStartups)
                     PluginStartups.Add(startup);
                 foreach (var action in configuration.StartupActions)

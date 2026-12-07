@@ -8,6 +8,23 @@ public sealed class MacroExecutionQueue(TimeSpan? detachAfter = null, Action? on
 {
     private readonly object _lock = new();
     private Task _tail = Task.CompletedTask;
+    private TimeSpan? _detachAfter = ValidateDelay(detachAfter);
+
+    public event Action<TimeSpan>? LongExecutionDetached;
+
+    /// <summary>Le délai est relevé au démarrage de chaque demande, pas pendant son exécution.</summary>
+    public TimeSpan? DetachAfter
+    {
+        get { lock (_lock) return _detachAfter; }
+        set { lock (_lock) _detachAfter = ValidateDelay(value); }
+    }
+
+    private static TimeSpan? ValidateDelay(TimeSpan? delay)
+    {
+        if (delay is { } value && (value < TimeSpan.Zero || value.TotalMilliseconds > uint.MaxValue - 1))
+            throw new ArgumentOutOfRangeException(nameof(delay));
+        return delay;
+    }
 
     public Task EnqueueAsync(Func<Task> execute, CancellationToken cancellationToken)
     {
@@ -38,9 +55,10 @@ public sealed class MacroExecutionQueue(TimeSpan? detachAfter = null, Action? on
             if (cancellationToken.IsCancellationRequested)
                 return;
 
+            var delay = DetachAfter;
             var running = execute();
-            if (detachAfter is { } delay && !running.IsCompleted)
-                _ = ReleaseWhenLongAsync(running, completed, delay, detachTimer.Token);
+            if (delay is { } timeout && !running.IsCompleted)
+                _ = ReleaseWhenLongAsync(running, completed, timeout, detachTimer.Token);
             await running;
         }
         finally
@@ -63,6 +81,9 @@ public sealed class MacroExecutionQueue(TimeSpan? detachAfter = null, Action? on
         }
 
         if (!running.IsCompleted && completed.TrySetResult())
+        {
             onDetached?.Invoke();
+            LongExecutionDetached?.Invoke(delay);
+        }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using EventGhostDotNet.Core.Configuration;
 
@@ -35,6 +36,10 @@ internal sealed class DisplaySettings
 /// </summary>
 internal sealed class ConfigurationDocument
 {
+    public const int DefaultMacroDetachDelaySeconds = 30;
+    public const int MaxMacroDetachDelaySeconds = 4294967;
+    private int _macroDetachDelaySeconds = DefaultMacroDetachDelaySeconds;
+
     public int SchemaVersion { get; set; } = ConfigurationMigrator.CurrentSchemaVersion;
     public ObservableCollection<PluginStartupConfiguration> PluginStartups { get; set; } = [];
     public ObservableCollection<MacroAction> StartupActions { get; set; } = [];
@@ -43,6 +48,17 @@ internal sealed class ConfigurationDocument
     public bool StartupSectionExpanded { get; set; } = true;
     public StartupWindowMode StartupWindowMode { get; set; } = StartupWindowMode.Show;
     public DisplaySettings Display { get; set; } = new();
+
+    public int MacroDetachDelaySeconds
+    {
+        get => _macroDetachDelaySeconds;
+        set
+        {
+            if (value is < 1 or > MaxMacroDetachDelaySeconds)
+                throw new JsonException($"Le délai de mise en arrière-plan doit être compris entre 1 et {MaxMacroDetachDelaySeconds} secondes.");
+            _macroDetachDelaySeconds = value;
+        }
+    }
 
     /// <summary>Chemin explicite de PowerShell 7 ; absent pour la détection automatique.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -198,8 +198,7 @@ public partial class MainWindow
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            Padding = new Thickness(18)
+            SizeToContent = SizeToContent.WidthAndHeight
         };
         var panel = new StackPanel { Width = 320 };
         panel.Children.Add(new TextBlock { Text = "Plugin à démarrer :", Margin = new Thickness(0, 0, 0, 8) });
@@ -208,22 +207,21 @@ public partial class MainWindow
             ItemsSource = plugins,
             DisplayMemberPath = nameof(IPlugin.Name),
             SelectedIndex = 0,
-            Padding = new Thickness(6)
+            Padding = new Thickness(6),
+            Margin = new Thickness(0)
         };
         panel.Children.Add(selector);
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 14, 0, 0)
+            HorizontalAlignment = HorizontalAlignment.Right
         };
         var cancel = new Button { Content = "Annuler", IsCancel = true };
         var add = new Button { Content = "Continuer", IsDefault = true };
         add.Click += (_, _) => dialog.DialogResult = true;
         buttons.Children.Add(cancel);
         buttons.Children.Add(add);
-        panel.Children.Add(buttons);
-        dialog.Content = panel;
+        SetActionDialogContent(dialog, panel, buttons);
         return dialog.ShowDialog() == true ? selector.SelectedItem as IPlugin : null;
     }
 
