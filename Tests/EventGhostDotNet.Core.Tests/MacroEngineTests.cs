@@ -1056,6 +1056,77 @@ public sealed class MacroEngineTests
             return PluginInitialResult?.Invoke(context.Result, context) ?? Task.CompletedTask;
         }
 
+        public Task RunSystemActionAsync(
+            string actionId, string value, string target, string? key,
+            MacroExecutionContext context, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (actionId == "Log")
+            {
+                using var json = JsonDocument.Parse(value);
+                var message = json.RootElement.GetProperty("Message").GetString()!;
+                var level = Enum.Parse<LogLevel>(
+                    json.RootElement.GetProperty("Level").GetString()!);
+                context.Result = message;
+                context.Log(message, level);
+            }
+            else if (actionId == "Notify")
+            {
+                using var json = JsonDocument.Parse(value);
+                var message = json.RootElement.GetProperty("Message").GetString()!;
+                Notifications.Add((json.RootElement.GetProperty("Title").GetString()!, message, key));
+                context.Result = message;
+            }
+            else if (actionId == "ShowMessage")
+            {
+                using var json = JsonDocument.Parse(value);
+                Messages.Add((json.RootElement.GetProperty("Title").GetString()!,
+                    json.RootElement.GetProperty("Message").GetString()!));
+                context.Log($"Message affiché ({json.RootElement.GetProperty("Message").GetString()!.Length} caractère(s)).");
+            }
+            else if (actionId == "AskYesNo")
+                context.Result = Answers.Count > 0 && Answers.Dequeue() ? "Oui" : "Non";
+            else if (actionId == "Beep")
+                Beeps++;
+            else if (actionId == "OpenUrl")
+            {
+                Urls.Add(new Uri(value, UriKind.Absolute));
+                context.Result = value;
+            }
+            else if (actionId == "RaiseEvent")
+            {
+                var detail = string.IsNullOrWhiteSpace(value) ? string.Empty : $" — {value}";
+                context.Log($"Événement déclenché : {target}{detail}");
+                var payload = string.IsNullOrEmpty(value) ? null : value;
+                EventRaised?.Invoke(target, payload, null);
+                context.Result = payload;
+            }
+            else if (actionId == "SetApplicationBadge")
+            {
+                using var json = JsonDocument.Parse(value);
+                var mode = Enum.Parse<ApplicationBadgeMode>(
+                    json.RootElement.GetProperty("Mode").GetString()!);
+                int? count = json.RootElement.TryGetProperty("Count", out var countElement) &&
+                             countElement.ValueKind != JsonValueKind.Null
+                    ? countElement.GetInt32()
+                    : null;
+                var color = Enum.Parse<ApplicationBadgeColor>(
+                    json.RootElement.GetProperty("Color").GetString()!);
+                Badges.Add((mode, count, color));
+                context.Result = mode == ApplicationBadgeMode.Dot ? "Pastille" : count;
+                context.Log(mode switch
+                {
+                    ApplicationBadgeMode.Clear => "Pastille de l'application masquée.",
+                    ApplicationBadgeMode.Dot =>
+                        "Pastille simple affichée sur l'icône de l'application.",
+                    _ => $"Compteur {count} affiché sur l'icône de l'application."
+                });
+            }
+            else
+                throw new InvalidOperationException($"Action système inconnue : {actionId}.");
+            return Task.CompletedTask;
+        }
+
         public void CopySessionVariable(string source, string destination, object? previousResult) =>
             SessionVariableCopy.Copy(Variables, source, destination, previousResult);
 

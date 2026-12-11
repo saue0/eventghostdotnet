@@ -26,23 +26,15 @@ public interface IMacroExecutionHost
     MacroExecutionContext CreateContext(
         CancellationToken sessionToken, object? initialResult, TriggerEvent? triggerEvent, int? logIndentLevel);
 
-    Task ShowMessageAsync(string title, string message, CancellationToken cancellationToken);
-
-    bool AskYesNo(string title, string message);
-
-    void ShowNotification(string title, string message, string? key);
-
-    void Beep();
-
-    void OpenUrl(Uri uri);
-
     Task RunPowerShellAsync(MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken);
 
     Task RunPluginActionAsync(MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken);
 
-    void CopySessionVariable(string source, string destination, object? previousResult);
+    Task RunSystemActionAsync(
+        string actionId, string value, string target, string? key,
+        MacroExecutionContext context, CancellationToken cancellationToken);
 
-    void SetApplicationBadge(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color);
+    void CopySessionVariable(string source, string destination, object? previousResult);
 
     /// <summary>Met à jour la référence de configuration non modifiée après une action système.</summary>
     void ApplySystemActionResult(SystemActionResult result);

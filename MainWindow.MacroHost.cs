@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using EventGhostDotNet.Core.Macros;
@@ -33,9 +32,6 @@ public partial class MainWindow : IMacroExecutionHost
     MacroExecutionContext IMacroExecutionHost.CreateContext(
         CancellationToken sessionToken, object? initialResult, TriggerEvent? triggerEvent, int? logIndentLevel) =>
         CreateActionContext(sessionToken, initialResult, triggerEvent, logIndentLevel);
-
-    Task IMacroExecutionHost.ShowMessageAsync(string title, string message, CancellationToken cancellationToken) =>
-        ShowActionMessageAsync(this, title, message, cancellationToken);
 
     internal static async Task ShowActionMessageAsync(
         Window owner, string title, string message, CancellationToken cancellationToken)
@@ -157,22 +153,6 @@ public partial class MainWindow : IMacroExecutionHost
         return dialog;
     }
 
-    bool IMacroExecutionHost.AskYesNo(string title, string message) =>
-        MessageBox.Show(this, message, title, MessageBoxButton.YesNo, MessageBoxImage.Question,
-            MessageBoxResult.No) == MessageBoxResult.Yes;
-
-    void IMacroExecutionHost.ShowNotification(string title, string message, string? key)
-    {
-        if (System.Windows.Application.Current is not App app)
-            throw new InvalidOperationException("L'application de notification n'est pas disponible.");
-        app.ShowNotification(title, message, key);
-    }
-
-    void IMacroExecutionHost.Beep() => System.Media.SystemSounds.Beep.Play();
-
-    void IMacroExecutionHost.OpenUrl(Uri uri) =>
-        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-
     Task IMacroExecutionHost.RunPowerShellAsync(
         MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken) =>
         RunPowerShellAsync(action.Value, action.UnlimitedExecution, action.UseWindowsPowerShell,
@@ -196,18 +176,42 @@ public partial class MainWindow : IMacroExecutionHost
         }
     }
 
+    async Task IMacroExecutionHost.RunSystemActionAsync(
+        string actionId, string value, string target, string? key,
+        MacroExecutionContext context, CancellationToken cancellationToken)
+    {
+        var plugin = _pluginRuntime.Find("System")
+            ?? throw new InvalidOperationException("Plugin système introuvable.");
+        if (plugin.Actions.All(action =>
+                !string.Equals(action.Id, actionId, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException($"Action système inconnue : {actionId}.");
+
+        var scope = new PluginActionScope();
+        try
+        {
+            await plugin.ExecuteActionAsync(
+                new PluginActionData(actionId, value, key ?? target),
+                new PluginHost(this, context, actionScope: scope),
+                cancellationToken);
+        }
+        finally
+        {
+            await scope.EndAsync();
+        }
+    }
+
     void IMacroExecutionHost.CopySessionVariable(string source, string destination, object? previousResult)
     {
         lock (_scriptVariablesLock)
             SessionVariableCopy.Copy(_scriptVariables, source, destination, previousResult);
     }
 
-    void IMacroExecutionHost.SetApplicationBadge(
+    internal void SetApplicationBadge(
         ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color)
     {
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.Invoke(() => ((IMacroExecutionHost)this).SetApplicationBadge(mode, count, color));
+            Dispatcher.Invoke(() => SetApplicationBadge(mode, count, color));
             return;
         }
 

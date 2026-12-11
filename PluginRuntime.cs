@@ -10,6 +10,7 @@ namespace EventGhostDotNet;
 internal sealed class PluginRuntime
 {
     private readonly PluginLoader _loader = new();
+    private readonly IPlugin _system = new SystemActionsPlugin();
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public IEnumerable<IPlugin> Plugins => _loader.Plugins;
@@ -30,7 +31,8 @@ internal sealed class PluginRuntime
         _loader.Load(directory, log, approveUnverified);
     }
 
-    public IPlugin? Find(string id) => _loader.Find(id);
+    public IPlugin? Find(string id) =>
+        string.Equals(id, _system.Id, StringComparison.OrdinalIgnoreCase) ? _system : _loader.Find(id);
 
     public (IPlugin Plugin, PluginActionDescriptor Action)? FindLegacy(string actionId) =>
         _loader.FindLegacy(actionId);

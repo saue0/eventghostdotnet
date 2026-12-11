@@ -84,14 +84,17 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                 {
                     case MacroActionKind.Log:
                         var logMessage = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
-                        actionContext.Result = logMessage;
-                        actionContext.Log(logMessage, action.LogLevel ?? LogLevel.Information);
+                        await host.RunSystemActionAsync("Log",
+                            JsonSerializer.Serialize(new { Message = logMessage,
+                                Level = (action.LogLevel ?? LogLevel.Information).ToString() }),
+                            string.Empty, null, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.Delay:
                         await Task.Delay(MacroExecutionLimits.ParseDelay(action.Value), cancellationToken);
                         break;
                     case MacroActionKind.Beep:
-                        host.Beep();
+                        await host.RunSystemActionAsync(
+                            "Beep", string.Empty, string.Empty, null, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.ShowMessage:
                         var message = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
@@ -110,8 +113,9 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                                     LogLevel.Warning);
                             }
                         }
-                        await host.ShowMessageAsync(macro.Name, displayMessage, cancellationToken);
-                        actionContext.Log($"Message affiché ({displayMessage.Length} caractère(s)).");
+                        await host.RunSystemActionAsync("ShowMessage",
+                            JsonSerializer.Serialize(new { Title = macro.Name, Message = displayMessage }),
+                            string.Empty, null, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.Notify:
                         if (string.IsNullOrWhiteSpace(action.Value))
@@ -123,8 +127,12 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                         var notificationKey = string.IsNullOrWhiteSpace(action.NotificationKey)
                             ? null
                             : host.ExpandTemplate(action.NotificationKey, previousActionResult, triggerEvent);
-                        host.ShowNotification(notificationTitle, notificationMessage, notificationKey);
-                        actionContext.Result = notificationMessage;
+                        await host.RunSystemActionAsync("Notify",
+                            JsonSerializer.Serialize(new
+                            {
+                                Title = notificationTitle, Message = notificationMessage
+                            }),
+                            string.Empty, notificationKey, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.AskYesNo:
                         var question = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
@@ -134,9 +142,9 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                         var questionTitle = string.IsNullOrWhiteSpace(action.Target)
                             ? macro.Name
                             : host.ExpandTemplate(action.Target, previousActionResult, triggerEvent);
-                        var answer = host.AskYesNo(questionTitle, question);
-                        cancellationToken.ThrowIfCancellationRequested();
-                        actionContext.Result = answer ? "Oui" : "Non";
+                        await host.RunSystemActionAsync("AskYesNo",
+                            JsonSerializer.Serialize(new { Title = questionTitle, Message = question }),
+                            string.Empty, null, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.Stop:
                         nextActionIndex = actionIds.Length;
@@ -145,8 +153,8 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                         var url = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
                         if (!MacroExecutionLimits.IsAllowedUrl(url, out var uri))
                             throw new InvalidOperationException($"URL non autorisée : {url}");
-                        actionContext.Result = url;
-                        host.OpenUrl(uri!);
+                        await host.RunSystemActionAsync(
+                            "OpenUrl", url, string.Empty, null, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.PowerShell:
                         await host.RunPowerShellAsync(action, actionContext, cancellationToken);
@@ -157,8 +165,9 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                         var payload = string.IsNullOrEmpty(action.Value)
                             ? null
                             : host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
-                        actionContext.Result = payload;
-                        actionContext.RaiseEvent(action.Target, payload);
+                        await host.RunSystemActionAsync(
+                            "RaiseEvent", payload ?? string.Empty, action.Target, null,
+                            actionContext, cancellationToken);
                         break;
                     case MacroActionKind.Plugin:
                         await host.RunPluginActionAsync(action, actionContext, cancellationToken);
@@ -184,17 +193,14 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                                 badgeCount = null;
                             }
                         }
-                        host.SetApplicationBadge(badgeMode, badgeCount,
-                            action.ApplicationBadgeColor ?? ApplicationBadgeColor.Red);
-                        actionContext.Result = badgeMode == ApplicationBadgeMode.Clear ? "Masquée" :
-                            badgeMode == ApplicationBadgeMode.Dot ? "Pastille" : badgeCount;
-                        actionContext.Log(badgeMode switch
-                        {
-                            ApplicationBadgeMode.Clear => "Pastille de l'application masquée.",
-                            ApplicationBadgeMode.Dot => "Pastille simple affichée sur l'icône de l'application.",
-                            ApplicationBadgeMode.Count => $"Compteur {badgeCount} affiché sur l'icône de l'application.",
-                            _ => throw new InvalidOperationException("Le mode de pastille est invalide.")
-                        });
+                        await host.RunSystemActionAsync("SetApplicationBadge",
+                            JsonSerializer.Serialize(new
+                            {
+                                Mode = badgeMode.ToString(),
+                                Color = (action.ApplicationBadgeColor ?? ApplicationBadgeColor.Red).ToString(),
+                                Count = badgeCount
+                            }),
+                            string.Empty, null, actionContext, cancellationToken);
                         break;
                     case MacroActionKind.EnableMacro:
                     case MacroActionKind.DisableMacro:

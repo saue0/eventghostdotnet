@@ -217,6 +217,10 @@ public partial class MainWindow : Window
         public IMonitorService Monitors => window._platform.Monitors;
         public IHidDeviceService HidDevices => window._platform.HidDevices;
         public ISessionState Session => window._platform.Session;
+        public IApplicationBadgeService ApplicationBadges { get; } =
+            new ApplicationBadgeService(window);
+        public ISystemActionService SystemActions { get; } =
+            new SystemActionService(window);
         public object? Result
         {
             get => context.Result;
@@ -262,6 +266,47 @@ public partial class MainWindow : Window
         public void Log(string message) => context.Log(message);
         public void Log(string message, LogLevel level) => context.Log(message, level);
         public void RaiseEvent(string name, string? payload) => context.RaiseEventFromSource(name, payload, sourceId);
+
+        private sealed class ApplicationBadgeService(MainWindow window) : IApplicationBadgeService
+        {
+            public void Set(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color)
+            {
+                if (!window.Dispatcher.CheckAccess())
+                {
+                    window.Dispatcher.Invoke(() => Set(mode, count, color));
+                    return;
+                }
+
+                window.SetApplicationBadge(mode, count, color);
+            }
+        }
+
+        private sealed class SystemActionService(MainWindow window) : ISystemActionService
+        {
+            public Task ShowMessageAsync(string title, string message, CancellationToken cancellationToken) =>
+                MainWindow.ShowActionMessageAsync(window, title, message, cancellationToken);
+
+            public void ShowNotification(string title, string message, string? key)
+            {
+                window.Dispatcher.Invoke(() =>
+                {
+                    if (System.Windows.Application.Current is not App app)
+                        throw new InvalidOperationException(
+                            "L'application de notification n'est pas disponible.");
+                    app.ShowNotification(title, message, key);
+                });
+            }
+
+            public void Beep() => System.Media.SystemSounds.Beep.Play();
+
+            public void OpenUrl(Uri uri) =>
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+
+            public bool AskYesNo(string title, string message) =>
+                window.Dispatcher.Invoke(() => MessageBox.Show(
+                    window, message, title, MessageBoxButton.YesNo, MessageBoxImage.Question,
+                    MessageBoxResult.No) == MessageBoxResult.Yes);
+        }
     }
 
     private sealed class PluginUserInterface(Window window) : IPluginUserInterface

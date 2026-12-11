@@ -1952,9 +1952,7 @@ public partial class MainWindow
             $eg = [pscustomobject]@{ Result = {{initialResult}}; Event = (ConvertFrom-Json -InputObject $__egEventJson) }
             $eg | Add-Member -MemberType ScriptMethod -Name Log -Value {
                 param([object]$Message, [ValidateSet('Debug', 'Information', 'Warning', 'Error')][string]$Level = 'Information')
-                $json = ConvertTo-Json -InputObject @{ Message = [string]$Message; Level = $Level } -Compress
-                $payload = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))
-                [Console]::Out.WriteLine('{{logMarker}}' + $payload)
+                $null = $this.RunAction('System', 'Log', @{ Message = [string]$Message; Level = $Level })
             }
             $eg | Add-Member -MemberType ScriptMethod -Name SetResult -Value {
                 param([object]$Value)
@@ -1962,9 +1960,7 @@ public partial class MainWindow
             }
             $eg | Add-Member -MemberType ScriptMethod -Name RaiseEvent -Value {
                 param([string]$Name, [AllowNull()][string]$Payload)
-                $json = ConvertTo-Json -InputObject @{ Name = $Name; Payload = $Payload } -Compress
-                $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))
-                [Console]::Out.WriteLine('{{eventMarker}}' + $encoded)
+                $null = $this.RunAction('System', 'RaiseEvent', $Payload, $Name)
             }
             $eg | Add-Member -MemberType ScriptMethod -Name InvokeHost -Value {
                 param([string]$Operation, [string]$Name, [AllowNull()][object]$Value, [AllowNull()][object]$Key = $null)
@@ -2099,7 +2095,8 @@ public partial class MainWindow
                 if ($null -ne $Key -and $Key -isnot [string]) {
                     throw "La clé de notification doit être une chaîne."
                 }
-                $null = $this.InvokeHost('Notify', $Title, $Message, $Key)
+                $null = $this.RunAction(
+                    'System', 'Notify', @{ Title = $Title; Message = $Message; Key = $Key })
             }
             $eg | Add-Member -MemberType ScriptMethod -Name RunAction -Value {
                 param([string]$Plugin, [string]$ActionId, [AllowNull()][object]$Value = $null,

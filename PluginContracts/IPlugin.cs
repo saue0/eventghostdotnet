@@ -65,6 +65,8 @@ public interface IPluginUserInterface
 public interface IPluginHost : IActionContext
 {
     IPluginUserInterface UserInterface { get; }
+    IApplicationBadgeService? ApplicationBadges => null;
+    ISystemActionService? SystemActions => null;
     string ExpandTemplate(string template) => template;
     string ExpandSecretHeaderTemplate(string template) =>
         System.Text.RegularExpressions.Regex.IsMatch(template, @"\{\{\s*\$eg\.secret(?:\.|\s*\}\})",
@@ -92,6 +94,20 @@ public interface IPluginHost : IActionContext
         throw new NotSupportedException("Cet hôte ne permet pas de sélectionner une macro.");
     Task RunMacroAsync(Guid macroId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Cet hôte ne permet pas d'exécuter une macro.");
+}
+
+public interface IApplicationBadgeService
+{
+    void Set(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color);
+}
+
+public interface ISystemActionService
+{
+    Task ShowMessageAsync(string title, string message, CancellationToken cancellationToken);
+    void ShowNotification(string title, string message, string? key);
+    void Beep();
+    void OpenUrl(Uri uri);
+    bool AskYesNo(string title, string message);
 }
 
 public interface IPlugin : IAsyncDisposable

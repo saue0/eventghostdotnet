@@ -179,13 +179,6 @@ public enum MacroActionKind
     SetApplicationBadge
 }
 
-public enum ApplicationBadgeMode
-{
-    Dot,
-    Count,
-    Clear
-}
-
 public enum ActivationTargetKind
 {
     Group,

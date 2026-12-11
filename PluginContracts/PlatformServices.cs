@@ -70,6 +70,13 @@ public enum ApplicationBadgeColor
     Gray
 }
 
+public enum ApplicationBadgeMode
+{
+    Dot,
+    Count,
+    Clear
+}
+
 public static class ApplicationBadgeColors
 {
     public static (byte Red, byte Green, byte Blue) GetRgb(ApplicationBadgeColor color) => color switch

@@ -111,9 +111,10 @@ L'objet fourni à un script contient les propriétés et méthodes suivantes :
 | `$eg.Result` | Lit ou remplace le résultat transmis à l'action suivante. |
 | `$eg.SetResult(valeur)` | Équivalent à `$eg.Result = valeur`. |
 | `$eg.Event` | Événement déclencheur (`Name`, `Payload`, `SourceId`), ou `$null` lors d'une exécution manuelle. |
-| `$eg.Log(message, niveau)` | Journalise au niveau `Information` par défaut ; les autres niveaux sont `Debug`, `Warning` et `Error`. |
-| `$eg.RaiseEvent(nom, payload)` | Déclenche un événement ; `payload` est facultatif. |
-| `$eg.Notify(titre, message, clé)` | Affiche une notification ; la clé facultative remplace une notification identique. |
+| `$eg.Log(message, niveau)` | Raccourci vers `System/Log` ; journalise au niveau `Information` par défaut, ou aux niveaux `Debug`, `Warning` et `Error`. |
+| `$eg.RaiseEvent(nom, payload)` | Raccourci vers `System/RaiseEvent` ; déclenche un événement avec un payload facultatif. |
+| `$eg.Notify(titre, message, clé)` | Raccourci vers `System/Notify` ; affiche une notification. La clé facultative remplace une notification identique. |
+| `$eg.RunAction('System', 'SetApplicationBadge', configuration)` | Appelle l’action système de pastille. `configuration` est un objet avec `Mode` (`Dot`, `Count` ou `Clear`), `Color` (`Red`, `Orange`, `Yellow`, `Green`, `Blue`, `Purple` ou `Gray`) et, pour `Count`, `Count`. |
 | `$eg.GetVariable(nom)` | Lit une variable de session. |
 | `$eg.HasVariable(nom)` | Distingue une variable absente d'une variable valant `$null`. |
 | `$eg.SetVariable(nom, valeur)` | Crée ou remplace une variable de session. |

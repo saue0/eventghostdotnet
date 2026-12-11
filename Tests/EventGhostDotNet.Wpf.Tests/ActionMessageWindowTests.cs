@@ -315,6 +315,23 @@ public class ActionMessageWindowTests
             throw new NotSupportedException();
         public Task RunPluginActionAsync(MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+        public async Task RunSystemActionAsync(string actionId, string value, string target, string? key,
+            MacroExecutionContext context, CancellationToken cancellationToken)
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(value);
+            if (actionId == "Log")
+            {
+                var log = json.RootElement.GetProperty("Message").GetString()!;
+                context.Result = log;
+                context.Log(log);
+                return;
+            }
+            var message = json.RootElement.GetProperty("Message").GetString()!;
+            var title = json.RootElement.GetProperty("Title").GetString()!;
+            await ShowMessageAsync(title, message, cancellationToken);
+            context.Result = message;
+            context.Log($"Message affiché ({message.Length} caractère(s)).");
+        }
         public void CopySessionVariable(string source, string destination, object? previousResult) => throw new NotSupportedException();
         public void SetApplicationBadge(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color) =>
             throw new NotSupportedException();
