@@ -83,7 +83,7 @@ foreach ($rid in $runtimes) {
         'Plugins\plugins.manifest'
     )
     foreach ($name in @('Display', 'FileWatcher', 'Logitech', 'ProcessWatcher', 'Scheduler',
-                        'SystemTrayMenu', 'Wallpaper')) {
+                        'SystemTrayMenu', 'Wallpaper', 'Teams')) {
         $required += "Plugins\$name\$name.dll"
         $required += "Plugins\$name\$name.deps.json"
     }

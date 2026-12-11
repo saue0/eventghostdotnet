@@ -63,10 +63,10 @@ public sealed class TeamsModule : IPlugin
             "Enregistrer",
             result =>
             {
-                if (result.GetInteger("StatusInterval") is < 250 or > 60000)
-                    return "Le délai de présence doit être compris entre 250 et 60 000 ms.";
-                if (result.GetInteger("CallsInterval") is < 500 or > 60000)
-                    return "Le délai des appels doit être compris entre 500 et 60 000 ms.";
+                if (result.GetInteger("StatusInterval") is < 5000 or > 300000)
+                    return "Le délai de présence doit être compris entre 5 000 et 300 000 ms.";
+                if (result.GetInteger("CallsInterval") is < 30000 or > 900000)
+                    return "Le délai des appels doit être compris entre 30 000 et 900 000 ms.";
                 return string.IsNullOrWhiteSpace(result.Get("Prefix"))
                     ? "Le préfixe des événements est obligatoire."
                     : null;
@@ -81,7 +81,8 @@ public sealed class TeamsModule : IPlugin
             values.GetInteger("CallsInterval")!.Value,
             values.GetBoolean("Incoming"),
             values.GetBoolean("Outgoing"),
-            values.Get("Prefix")!.Trim());
+            values.Get("Prefix")!.Trim(),
+            2);
         return new PluginStartupData(ConfigurationId, existing?.InstanceId ?? Guid.NewGuid().ToString(),
             JsonSerializer.Serialize(updated), string.Empty);
     }
@@ -177,13 +178,25 @@ public sealed class TeamsModule : IPlugin
         _scanner.Dispose();
     }
 
-    private static TeamsMonitorSettings ReadSettings(string value)
+    internal static TeamsMonitorSettings ReadSettings(string value)
     {
         var settings = JsonSerializer.Deserialize<TeamsMonitorSettings>(value, JsonOptions)
             ?? throw new JsonException("Configuration Teams vide.");
-        if (settings.StatusRefreshMilliseconds is < 250 or > 60000)
+        if ((settings.Version is null &&
+             settings.StatusRefreshMilliseconds == 1000 &&
+             settings.CallsRefreshMilliseconds == 3000) ||
+            (settings.Version == 1 &&
+             settings.StatusRefreshMilliseconds == 3000 &&
+             settings.CallsRefreshMilliseconds == 30000))
+            settings = settings with
+            {
+                StatusRefreshMilliseconds = TeamsMonitorSettings.Default.StatusRefreshMilliseconds,
+                CallsRefreshMilliseconds = TeamsMonitorSettings.Default.CallsRefreshMilliseconds,
+                Version = 2
+            };
+        if (settings.StatusRefreshMilliseconds is < 250 or > 300000)
             throw new InvalidOperationException("Le délai de présence est hors limites.");
-        if (settings.CallsRefreshMilliseconds is < 500 or > 60000)
+        if (settings.CallsRefreshMilliseconds is < 500 or > 900000)
             throw new InvalidOperationException("Le délai des appels est hors limites.");
         if (string.IsNullOrWhiteSpace(settings.EventPrefix))
             throw new InvalidOperationException("Le préfixe des événements est vide.");

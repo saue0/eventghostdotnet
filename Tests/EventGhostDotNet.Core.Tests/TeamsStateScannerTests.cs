@@ -5,6 +5,19 @@ namespace EventGhostDotNet.Core.Tests;
 
 public sealed class TeamsStateScannerTests
 {
+    [Fact]
+    public void MigratesOldDefaultPollingIntervals()
+    {
+        const string oldSettings =
+            """{"StatusRefreshMilliseconds":1000,"CallsRefreshMilliseconds":3000,"DetectIncomingCalls":true,"DetectOutgoingCalls":true,"EventPrefix":"Teams"}""";
+
+        var settings = TeamsModule.ReadSettings(oldSettings);
+
+        Assert.Equal(60000, settings.StatusRefreshMilliseconds);
+        Assert.Equal(300000, settings.CallsRefreshMilliseconds);
+        Assert.Equal(2, settings.Version);
+    }
+
     [Theory]
     [InlineData("0:12")]
     [InlineData("01:23:45")]

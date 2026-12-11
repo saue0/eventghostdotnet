@@ -11,8 +11,9 @@ internal sealed record TeamsMonitorSettings(
     int CallsRefreshMilliseconds,
     bool DetectIncomingCalls,
     bool DetectOutgoingCalls,
-    string EventPrefix)
+    string EventPrefix,
+    int? Version = null)
 {
     public static TeamsMonitorSettings Default { get; } =
-        new(1000, 3000, true, true, "Teams");
+        new(60000, 300000, true, true, "Teams", 2);
 }

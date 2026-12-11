@@ -11,8 +11,13 @@ jour du plugin.
 ## Démarrage
 
 Ajoutez **Microsoft Teams** dans la section de démarrage pour surveiller Teams en continu.
-La configuration permet de régler la fréquence de lecture de la présence et des appels,
-d'activer séparément les appels entrants ou sortants et de choisir un préfixe d'événement.
+La surveillance utilise les événements Win32 des fenêtres Teams et regroupe les rafales
+avant une lecture. La configuration règle le repli périodique de présence (5 à 300 secondes)
+et d'appels (30 à 900 secondes), active séparément les appels entrants ou sortants et choisit
+un préfixe d'événement. Les valeurs par défaut sont 60 secondes pour la présence et
+300 secondes pour les appels. Les anciennes cadences par défaut sont migrées automatiquement.
+Une lecture UI Automation complète reste coûteuse ; la plupart des changements sont désormais
+déclenchés uniquement lorsque Teams crée, détruit, affiche, masque ou renomme une fenêtre.
 
 Les événements suivants sont émis avec le préfixe configuré (`Teams` par défaut) :
 

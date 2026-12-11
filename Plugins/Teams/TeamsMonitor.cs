@@ -8,7 +8,9 @@ internal sealed class TeamsMonitor
     private readonly TeamsStateScanner _scanner;
     private readonly TeamsMonitorSettings _settings;
     private readonly IPluginHost _host;
+    private readonly ManualResetEventSlim _activity = new(false);
     private CancellationTokenSource? _cancellation;
+    private TeamsWinEventWatcher? _watcher;
     private Task? _task;
     private TeamsState _state = new(null, null, null);
     private bool _initialized;
@@ -27,11 +29,18 @@ internal sealed class TeamsMonitor
     {
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         _task = RunAsync(_cancellation.Token);
+        _watcher = new TeamsWinEventWatcher(_activity.Set);
+        if (_watcher.Install())
+            _host.Log("Surveillance événementielle des fenêtres Teams activée.", LogLevel.Debug);
+        else
+            _host.Log("Hooks de fenêtres Teams indisponibles ; surveillance périodique conservée.",
+                LogLevel.Warning);
     }
 
     public async Task StopAsync()
     {
         _cancellation?.Cancel();
+        _activity.Set();
         if (_task is not null)
         {
             try
@@ -41,18 +50,36 @@ internal sealed class TeamsMonitor
             catch (OperationCanceledException) { }
         }
         _cancellation?.Dispose();
+        _watcher?.Dispose();
+        _activity.Dispose();
     }
 
     private async Task RunAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(_settings.StatusRefreshMilliseconds));
         var nextCallsScan = DateTime.UtcNow;
+        var nextActivityScan = DateTime.UtcNow;
 
         while (!cancellationToken.IsCancellationRequested)
         {
-            var includeCalls = DateTime.UtcNow >= nextCallsScan;
             try
             {
+                var activity = false;
+                if (_state.Status is not null || _initialized)
+                {
+                    activity = await Task.Run(
+                        () => _activity.Wait(_settings.StatusRefreshMilliseconds, cancellationToken),
+                        cancellationToken);
+                    if (activity)
+                    {
+                        await Task.Delay(800, cancellationToken);
+                        _activity.Reset();
+                        if (DateTime.UtcNow < nextActivityScan)
+                            continue;
+                        nextActivityScan = DateTime.UtcNow.AddSeconds(5);
+                    }
+                }
+
+                var includeCalls = DateTime.UtcNow >= nextCallsScan || activity;
                 var state = await _scanner.ScanAsync(
                     includeCalls,
                     _settings.DetectIncomingCalls,
@@ -71,7 +98,6 @@ internal sealed class TeamsMonitor
                 _host.Log($"Erreur de lecture Microsoft Teams : {exception.Message}", LogLevel.Warning);
             }
 
-            await timer.WaitForNextTickAsync(cancellationToken);
         }
     }
 

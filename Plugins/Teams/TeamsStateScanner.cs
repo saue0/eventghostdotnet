@@ -11,6 +11,7 @@ internal sealed class TeamsStateScanner : IDisposable
     private readonly Lazy<UIA3Automation> _automation = new(() => new UIA3Automation());
     private readonly SemaphoreSlim _scanLock = new(1, 1);
     private AutomationElement? _cachedTeamsWindow;
+    private AutomationElement? _cachedStatusElement;
     private bool _disposed;
 
     public async Task<TeamsState> ScanAsync(
@@ -37,7 +38,7 @@ internal sealed class TeamsStateScanner : IDisposable
         bool includeCalls, bool detectIncoming, bool detectOutgoing, CancellationToken cancellationToken)
     {
         var status = GetStatus();
-        if (!includeCalls)
+        if (!includeCalls || (!detectIncoming && !detectOutgoing))
             return new TeamsState(status, null, null);
 
         var calls = GetCalls(status, detectIncoming, detectOutgoing, cancellationToken);
@@ -49,14 +50,15 @@ internal sealed class TeamsStateScanner : IDisposable
         try
         {
             _cachedTeamsWindow ??= FindTeamsWindow();
-            var element = _cachedTeamsWindow?.FindFirstDescendant(
+            _cachedStatusElement ??= _cachedTeamsWindow?.FindFirstDescendant(
                 condition => condition
                     .ByName("Votre profil, statut ", PropertyConditionFlags.MatchSubstring)
                     .Or(condition.ByName("Your profile, status ", PropertyConditionFlags.MatchSubstring)));
-            var name = element?.Properties.Name.ValueOrDefault;
+            var name = _cachedStatusElement?.Properties.Name.ValueOrDefault;
             if (string.IsNullOrWhiteSpace(name))
             {
                 _cachedTeamsWindow = null;
+                _cachedStatusElement = null;
                 return null;
             }
 
@@ -69,21 +71,7 @@ internal sealed class TeamsStateScanner : IDisposable
         catch
         {
             _cachedTeamsWindow = null;
-        }
-        return null;
-    }
-
-    private TeamsIncomingCall? GetIncomingCall()
-    {
-        foreach (var window in GetTeamsWindows())
-        {
-            try
-            {
-                if (!window.Properties.IsOffscreen.ValueOrDefault &&
-                    TryDetectIncomingCall(window, out var call))
-                    return call;
-            }
-            catch { }
+            _cachedStatusElement = null;
         }
         return null;
     }
@@ -109,7 +97,7 @@ internal sealed class TeamsStateScanner : IDisposable
                 if (detectIncoming &&
                     buttons.Any(IsIncomingCallAcceptLabel) &&
                     buttons.Any(IsIncomingCallDeclineLabel))
-                    return (ExtractCallerName(window), null);
+                    return (ExtractCallerName(window, texts), null);
 
                 if (!skipOutgoing &&
                     IsOutgoingRingingWindow(windowName, buttons, texts))
@@ -240,59 +228,6 @@ internal sealed class TeamsStateScanner : IDisposable
         label.Contains("decline", StringComparison.OrdinalIgnoreCase) ||
         label.Contains("reject", StringComparison.OrdinalIgnoreCase);
 
-    private static bool TryDetectIncomingCall(
-        AutomationElement window, out TeamsIncomingCall? call)
-    {
-        call = null;
-        AutomationElement[] buttons;
-        try
-        {
-            buttons = window.FindAllDescendants(
-                condition => condition.ByControlType(ControlType.Button));
-        }
-        catch
-        {
-            return false;
-        }
-
-        var labels = ReadNames(buttons);
-        if (!labels.Any(IsIncomingCallAcceptLabel) || !labels.Any(IsIncomingCallDeclineLabel))
-            return false;
-        call = new TeamsIncomingCall(ExtractCallerName(window));
-        return true;
-    }
-
-    private static bool TryDetectOutgoingCall(
-        AutomationElement window, out TeamsOutgoingCall? call)
-    {
-        call = null;
-        string? windowName = null;
-        try
-        {
-            windowName = window.Properties.Name.ValueOrDefault;
-        }
-        catch { }
-
-        AutomationElement[] buttons;
-        AutomationElement[] texts;
-        try
-        {
-            buttons = window.FindAllDescendants(
-                condition => condition.ByControlType(ControlType.Button));
-            texts = window.FindAllDescendants(
-                condition => condition.ByControlType(ControlType.Text));
-        }
-        catch
-        {
-            return false;
-        }
-
-        if (!IsOutgoingRingingWindow(windowName, ReadNames(buttons), ReadNames(texts)))
-            return false;
-        call = new TeamsOutgoingCall(ExtractCalleeName(window, texts));
-        return true;
-    }
-
     private static bool TryReadWindowLabels(
         AutomationElement window,
         out string? windowName,
@@ -333,7 +268,8 @@ internal sealed class TeamsStateScanner : IDisposable
         return labels;
     }
 
-    private static string ExtractCallerName(AutomationElement window)
+    private static string ExtractCallerName(
+        AutomationElement window, IReadOnlyList<string> texts)
     {
         try
         {
@@ -341,9 +277,7 @@ internal sealed class TeamsStateScanner : IDisposable
             if (!string.IsNullOrWhiteSpace(title) && !IsIncomingCallGenericText(title))
                 return title;
 
-            var texts = window.FindAllDescendants(
-                condition => condition.ByControlType(ControlType.Text));
-            foreach (var label in ReadNames(texts))
+            foreach (var label in texts)
             {
                 foreach (var marker in new[] { " vous appelle", " is calling" })
                 {
@@ -353,7 +287,7 @@ internal sealed class TeamsStateScanner : IDisposable
                 }
             }
 
-            foreach (var label in ReadNames(texts))
+            foreach (var label in texts)
             {
                 if (label.Length <= 80 &&
                     !IsIncomingCallGenericText(label) &&
@@ -364,11 +298,6 @@ internal sealed class TeamsStateScanner : IDisposable
         }
         catch { }
         return "Appel entrant";
-    }
-
-    private static string ExtractCalleeName(AutomationElement window, IEnumerable<AutomationElement> texts)
-    {
-        return ExtractCalleeName(window, ReadNames(texts));
     }
 
     private static string ExtractCalleeName(AutomationElement window, IReadOnlyList<string> texts)
@@ -448,6 +377,4 @@ internal sealed class TeamsStateScanner : IDisposable
         _scanLock.Dispose();
     }
 
-    private sealed record TeamsIncomingCall(string Caller);
-    private sealed record TeamsOutgoingCall(string Callee);
 }
