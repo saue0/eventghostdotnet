@@ -27,6 +27,7 @@ internal sealed class WindowsTrayIconService : ITrayIconService
     private Forms.ContextMenuStrip? _menu;
     private string _iconPath = string.Empty;
     private string _tooltip = string.Empty;
+    private ApplicationBadge? _badge;
     private bool _disposed;
 
     public WindowsTrayIconService(Action<string, LogLevel>? log = null)
@@ -100,6 +101,16 @@ internal sealed class WindowsTrayIconService : ITrayIconService
         _icon.ContextMenuStrip = menu;
         _menu = menu;
         previousMenu?.Dispose();
+    }
+
+    public void SetBadge(ApplicationBadge? badge)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (badge == _badge)
+            return;
+
+        _badge = badge;
+        RefreshIcon();
     }
 
     /// <summary>
@@ -185,7 +196,54 @@ internal sealed class WindowsTrayIconService : ITrayIconService
         previous?.Dispose();
     }
 
-    private Icon LoadIcon() => new(_iconPath, Forms.SystemInformation.SmallIconSize);
+    private Icon LoadIcon()
+    {
+        var sourceSize = Forms.SystemInformation.SmallIconSize;
+        using var source = new Icon(_iconPath, sourceSize);
+        if (_badge is null)
+            return (Icon)source.Clone();
+
+        var size = Math.Max(32, sourceSize.Width);
+        using var bitmap = new Drawing.Bitmap(size, size);
+        using (var graphics = Drawing.Graphics.FromImage(bitmap))
+        {
+            graphics.InterpolationMode = Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            graphics.SmoothingMode = Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            graphics.DrawIcon(source, new Drawing.Rectangle(0, 0, size, size));
+            var diameter = Math.Max(14, size / 2);
+            var badgeBounds = new Drawing.Rectangle(size - diameter - 1, size - diameter - 1,
+                diameter, diameter);
+            var (red, green, blue) = ApplicationBadgeColors.GetRgb(_badge.Color);
+            using var border = new Drawing.Pen(Drawing.Color.White, 1.5f);
+            using var fill = new Drawing.SolidBrush(Drawing.Color.FromArgb(red, green, blue));
+            graphics.FillEllipse(fill, badgeBounds);
+            graphics.DrawEllipse(border, badgeBounds);
+
+            if (_badge.Count is { } count)
+            {
+                var text = count > 99 ? "99+" : count.ToString();
+                using var font = new Drawing.Font(System.Drawing.SystemFonts.DefaultFont.FontFamily,
+                    text.Length > 2 ? 6.5f : 8f, Drawing.FontStyle.Bold);
+                var format = new Drawing.StringFormat
+                {
+                    Alignment = Drawing.StringAlignment.Center,
+                    LineAlignment = Drawing.StringAlignment.Center
+                };
+                graphics.DrawString(text, font, Drawing.Brushes.White, badgeBounds, format);
+                format.Dispose();
+            }
+        }
+
+        var handle = bitmap.GetHicon();
+        try
+        {
+            return (Icon)Icon.FromHandle(handle).Clone();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
 
     private static string LimitTooltip(string tooltip)
     {
@@ -201,4 +259,7 @@ internal sealed class WindowsTrayIconService : ITrayIconService
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
 }

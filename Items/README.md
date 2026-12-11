@@ -29,6 +29,7 @@ Chaque action peut recevoir un nom facultatif, y compris les actions de plugin s
 | **Script PowerShell** | Exécute un script PowerShell. Le nom facultatif de l’action apparaît dans l’arbre et le journal après le préfixe « Script PowerShell : » ; sans nom, la première ligne du script est affichée. Le contexte `$eg` permet notamment de journaliser, de définir un résultat et de déclencher un événement. Le bouton **Tester** exécute le texte courant avec les variables réelles de la session, sans événement ni résultat précédent ; ses effets sont réels. Son journal apparaît dans l’éditeur et la fermeture de celui-ci annule le test. |
 | **Copier vers une variable** | Copie le résultat de l'action précédente ou une variable de session dans une autre variable de session, sans modifier le résultat transmis à l'action suivante. La valeur JSON conserve sa structure. |
 | **Déclencher un événement** | Émet un nom d’événement et un payload facultatif. Le payload accepte les variables. Les macros associées à cet événement sont déclenchées. |
+| **Définir la pastille de l’application** | Affiche une pastille simple ou un compteur sur l’icône de la barre des tâches Windows et sur l’icône de la zone de notification. La couleur est réglable parmi rouge, orange, jaune, vert, bleu, violet et gris. Le mode « Masquer » retire la pastille ; un compteur égal à 0 la retire également. Les nombres supérieurs à 99 sont affichés `99+`. Le compteur accepte les jetons décrits ci-dessous. |
 | **Activer un élément** / **Désactiver un élément** | Active ou désactive un groupe, une macro, un événement, une action ou un démarrage de plugin. |
 | **Jump** | Appelle une macro puis arrête la séquence courante, appelle une macro puis reprend cette séquence, ou saute à une action de la macro courante. |
 | **If** | Compare le résultat de l’action précédente avec une valeur, sans tenir compte de la casse (`Est égale à`, `Contient`, `Est différente de`). Si la condition est fausse, l’action suivante est sautée. |
@@ -50,7 +51,7 @@ Pour conserver une réponse WebRequest, indiquez `Reponse` dans le champ faculta
 
 Ce champ est également proposé pour **Question Oui/Non**, **If**, **If / Jump / Else Jump**, **Script PowerShell**, les lectures de véhicules et trajets Bluelink, l'état et les PID d'un processus et la lecture d'entrée d'écran. Il copie le résultat sans le modifier, y compris s'il est `null`. Le test du script PowerShell écrit aussi dans la variable choisie.
 
-Les actions **Journaliser**, **Afficher un message**, **Afficher une notification**, **Question Oui/Non**, **Ouvrir une URL** et **Déclencher un événement** (payload uniquement) développent les variables suivantes dans leur texte (et dans le titre de la notification ou de la question) :
+Les actions **Journaliser**, **Afficher un message**, **Afficher une notification**, **Question Oui/Non**, **Ouvrir une URL**, **Définir la pastille de l’application** (compteur uniquement) et **Déclencher un événement** (payload uniquement) développent les variables suivantes dans leur texte (et dans le titre de la notification ou de la question) :
 
 | Jeton | Valeur |
 | --- | --- |

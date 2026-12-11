@@ -316,6 +316,8 @@ public class ActionMessageWindowTests
         public Task RunPluginActionAsync(MacroAction action, MacroExecutionContext context, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
         public void CopySessionVariable(string source, string destination, object? previousResult) => throw new NotSupportedException();
+        public void SetApplicationBadge(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color) =>
+            throw new NotSupportedException();
         public void ApplySystemActionResult(SystemActionResult result) => throw new NotSupportedException();
         public void OnPluginStartupStateChanged() => throw new NotSupportedException();
     }

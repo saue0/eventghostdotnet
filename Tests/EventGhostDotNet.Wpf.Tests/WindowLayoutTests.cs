@@ -1,8 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Text.Json;
+using EventGhostDotNet.PluginContracts;
+using EventGhostDotNet.Ui;
 using Xunit;
 using static EventGhostDotNet.Wpf.Tests.WpfTestHelper;
 
@@ -96,6 +99,49 @@ public class WindowLayoutTests
             var footer = Assert.IsType<StackPanel>(layout.Children[1]);
             var list = Assert.IsType<ListBox>(layout.Children[2]);
             VerifyLayout(layout, footer, list, [new Size(360, 220), new Size(480, 460)]);
+        });
+    }
+
+    [Fact]
+    public void Dialogue_pastille_respecte_la_mise_en_page_et_selectionne_le_mode_existant()
+    {
+        RunOnSta(() =>
+        {
+            var action = new MacroAction
+            {
+                Kind = MacroActionKind.SetApplicationBadge,
+                ApplicationBadgeMode = ApplicationBadgeMode.Count,
+                ApplicationBadgeColor = ApplicationBadgeColor.Green,
+                Value = "{{$eg.result}}",
+                Name = "Contrôle"
+            };
+            var dialog = MainWindow.CreateApplicationBadgeActionDialog(
+                null, action, out var mode, out var count, out var color, out var name);
+            var layout = Assert.IsType<DockPanel>(dialog.Content);
+            var footer = Assert.IsType<StackPanel>(layout.Children[0]);
+            var fields = Assert.IsType<StackPanel>(layout.Children[1]);
+
+            Assert.Equal("{{$eg.result}}", count.Text);
+            Assert.Equal("Vert", color.Text);
+            Assert.Equal("Contrôle", name.Text);
+            Assert.Equal("Compteur", mode.Text);
+            VerifyLayout(layout, footer, fields, [new Size(480, 360)]);
+        });
+    }
+
+    [Fact]
+    public void Rendu_pastille_produit_une_image_transparente_carree()
+    {
+        RunOnSta(() =>
+        {
+            var overlay = ApplicationBadgeRenderer.CreateOverlay(new ApplicationBadge(12, ApplicationBadgeColor.Blue));
+            var pixels = new byte[4 * 32 * 32];
+            var bitmap = Assert.IsAssignableFrom<BitmapSource>(overlay);
+            bitmap.CopyPixels(pixels, 32 * 4, 0);
+
+            Assert.Equal(32, overlay.Width);
+            Assert.Equal(32, overlay.Height);
+            Assert.Contains(pixels, value => value > 0);
         });
     }
 

@@ -50,6 +50,10 @@ public sealed class MacroAction : ConfigurationItem
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FormatJson { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ApplicationBadgeMode? ApplicationBadgeMode { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ApplicationBadgeColor? ApplicationBadgeColor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public LogLevel? LogLevel { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? InstanceId { get; set; }
@@ -114,6 +118,9 @@ public sealed class MacroAction : ConfigurationItem
         MacroActionKind.ActivateItem or MacroActionKind.DeactivateItem =>
             DisplayNameWithName(SystemActionExecutor.SystemActionName(Kind),
                 SystemDisplayName ?? "Action système : cible indisponible"),
+        MacroActionKind.SetApplicationBadge =>
+            DisplayNameWithName(SystemActionExecutor.SystemActionName(Kind),
+                SystemDisplayName ?? SystemActionExecutor.SystemActionName(Kind)),
         MacroActionKind.Jump or MacroActionKind.If or MacroActionKind.IfJump =>
             DisplayNameWithName(SystemActionExecutor.SystemActionName(Kind),
                 SystemDisplayName ?? "Branchement système : configuration indisponible"),
@@ -168,7 +175,15 @@ public enum MacroActionKind
     ActivateItem,
     DeactivateItem,
     IfJump,
-    CopyVariable
+    CopyVariable,
+    SetApplicationBadge
+}
+
+public enum ApplicationBadgeMode
+{
+    Dot,
+    Count,
+    Clear
 }
 
 public enum ActivationTargetKind

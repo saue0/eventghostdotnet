@@ -202,6 +202,38 @@ public partial class MainWindow : IMacroExecutionHost
             SessionVariableCopy.Copy(_scriptVariables, source, destination, previousResult);
     }
 
+    void IMacroExecutionHost.SetApplicationBadge(
+        ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(() => ((IMacroExecutionHost)this).SetApplicationBadge(mode, count, color));
+            return;
+        }
+
+        var badge = mode switch
+        {
+            ApplicationBadgeMode.Dot => new ApplicationBadge(Color: color),
+            ApplicationBadgeMode.Count => new ApplicationBadge(
+                count ?? throw new InvalidOperationException("Le compteur de la pastille est absent."),
+                color),
+            ApplicationBadgeMode.Clear => null,
+            _ => throw new InvalidOperationException("Le mode de pastille est invalide.")
+        };
+        TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo();
+        TaskbarItemInfo.Overlay = badge is null
+            ? null
+            : ApplicationBadgeRenderer.CreateOverlay(badge);
+        TaskbarItemInfo.Description = badge switch
+        {
+            null => "EventGhost .NET",
+            { Count: null } => "EventGhost .NET — notification active",
+            { Count: var value } => $"EventGhost .NET — {value} notification(s)"
+        };
+        EnsureApplicationTrayIcon();
+        _applicationTrayIcon?.SetBadge(badge);
+    }
+
     void IMacroExecutionHost.ApplySystemActionResult(SystemActionResult result) =>
         _cleanConfiguration = AcceptRuntimeStateChange(_cleanConfiguration, result);
 

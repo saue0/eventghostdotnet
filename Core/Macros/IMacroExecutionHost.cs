@@ -42,6 +42,8 @@ public interface IMacroExecutionHost
 
     void CopySessionVariable(string source, string destination, object? previousResult);
 
+    void SetApplicationBadge(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color);
+
     /// <summary>Met à jour la référence de configuration non modifiée après une action système.</summary>
     void ApplySystemActionResult(SystemActionResult result);
 

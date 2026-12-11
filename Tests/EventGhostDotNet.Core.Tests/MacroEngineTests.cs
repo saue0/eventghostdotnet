@@ -865,6 +865,66 @@ public sealed class MacroEngineTests
     }
 
     [Fact]
+    public async Task Une_action_systeme_definit_un_compteur_de_pastille()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Pastille");
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.SetApplicationBadge,
+            ApplicationBadgeMode = ApplicationBadgeMode.Count,
+            ApplicationBadgeColor = ApplicationBadgeColor.Blue,
+            Value = "12"
+        });
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        var badge = Assert.Single(host.Badges);
+        Assert.Equal(ApplicationBadgeMode.Count, badge.Mode);
+        Assert.Equal(12, badge.Count);
+        Assert.Equal(ApplicationBadgeColor.Blue, badge.Color);
+        Assert.Contains("Compteur 12 affiché", Assert.Single(host.ActionLogs));
+    }
+
+    [Fact]
+    public async Task Le_compteur_zero_masque_la_pastille()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Pastille");
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.SetApplicationBadge,
+            ApplicationBadgeMode = ApplicationBadgeMode.Count,
+            Value = "0"
+        });
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        var badge = Assert.Single(host.Badges);
+        Assert.Equal(ApplicationBadgeMode.Clear, badge.Mode);
+        Assert.Null(badge.Count);
+    }
+
+    [Fact]
+    public async Task Un_compteur_de_pastille_invalide_arrete_la_macro()
+    {
+        var host = new FakeHost();
+        var macro = host.AddMacro("Pastille");
+        macro.Actions.Add(new MacroAction
+        {
+            Kind = MacroActionKind.SetApplicationBadge,
+            ApplicationBadgeMode = ApplicationBadgeMode.Count,
+            Value = "invalide"
+        });
+
+        await new MacroEngine(host).ExecuteAsync(macro, CancellationToken.None);
+
+        Assert.Empty(host.Badges);
+        Assert.Contains(host.Logs, log => log.Level == LogLevel.Error &&
+                                         log.Message.Contains("nombre entier", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Desactiver_un_demarrage_de_plugin_redemarre_la_session_et_arrete_la_macro()
     {
         var host = new FakeHost();
@@ -930,6 +990,7 @@ public sealed class MacroEngineTests
         public List<(string Title, string Message, string? Key)> Notifications { get; } = [];
         public List<Uri> Urls { get; } = [];
         public List<SystemActionResult> SystemResults { get; } = [];
+        public List<(ApplicationBadgeMode Mode, int? Count, ApplicationBadgeColor Color)> Badges { get; } = [];
         public Action<string>? ActionLogged { get; set; }
         public int Beeps { get; private set; }
         public int PowerShellRuns { get; private set; }
@@ -997,6 +1058,9 @@ public sealed class MacroEngineTests
 
         public void CopySessionVariable(string source, string destination, object? previousResult) =>
             SessionVariableCopy.Copy(Variables, source, destination, previousResult);
+
+        public void SetApplicationBadge(ApplicationBadgeMode mode, int? count, ApplicationBadgeColor color) =>
+            Badges.Add((mode, count, color));
 
         public void ApplySystemActionResult(SystemActionResult result) => SystemResults.Add(result);
 

@@ -10,7 +10,8 @@ public static class SystemActionExecutor
         kind is MacroActionKind.EnableMacro or MacroActionKind.DisableMacro or
             MacroActionKind.EnableAction or MacroActionKind.DisableAction or
             MacroActionKind.ActivateItem or MacroActionKind.DeactivateItem or
-            MacroActionKind.Jump or MacroActionKind.If or MacroActionKind.IfJump;
+            MacroActionKind.Jump or MacroActionKind.If or MacroActionKind.IfJump or
+            MacroActionKind.SetApplicationBadge;
 
     public static bool IsTargetedSystemAction(MacroActionKind kind) =>
         kind is MacroActionKind.EnableMacro or MacroActionKind.DisableMacro or
@@ -28,6 +29,7 @@ public static class SystemActionExecutor
         MacroActionKind.Jump => "Système — Jump",
         MacroActionKind.If => "Système — If",
         MacroActionKind.IfJump => "Système — If / Jump / Else Jump",
+        MacroActionKind.SetApplicationBadge => "Système — définir la pastille",
         _ => throw new InvalidOperationException($"Action système inconnue : {kind}")
     };
 

@@ -167,6 +167,35 @@ public sealed class MacroEngine(IMacroExecutionHost host)
                         host.CopySessionVariable(action.Value, action.Target, previousActionResult);
                         actionContext.Log($"Valeur copiée dans la variable « {action.Target} ».");
                         break;
+                    case MacroActionKind.SetApplicationBadge:
+                        var badgeMode = action.ApplicationBadgeMode
+                            ?? throw new InvalidOperationException("Le mode de pastille est absent.");
+                        int? badgeCount = null;
+                        if (badgeMode == ApplicationBadgeMode.Count)
+                        {
+                            var expandedCount = host.ExpandTemplate(action.Value, previousActionResult, triggerEvent);
+                            if (!int.TryParse(expandedCount, out var parsedCount) || parsedCount < 0)
+                                throw new InvalidOperationException(
+                                    "Le compteur de la pastille doit être un nombre entier positif ou nul.");
+                            badgeCount = parsedCount;
+                            if (parsedCount == 0)
+                            {
+                                badgeMode = ApplicationBadgeMode.Clear;
+                                badgeCount = null;
+                            }
+                        }
+                        host.SetApplicationBadge(badgeMode, badgeCount,
+                            action.ApplicationBadgeColor ?? ApplicationBadgeColor.Red);
+                        actionContext.Result = badgeMode == ApplicationBadgeMode.Clear ? "Masquée" :
+                            badgeMode == ApplicationBadgeMode.Dot ? "Pastille" : badgeCount;
+                        actionContext.Log(badgeMode switch
+                        {
+                            ApplicationBadgeMode.Clear => "Pastille de l'application masquée.",
+                            ApplicationBadgeMode.Dot => "Pastille simple affichée sur l'icône de l'application.",
+                            ApplicationBadgeMode.Count => $"Compteur {badgeCount} affiché sur l'icône de l'application.",
+                            _ => throw new InvalidOperationException("Le mode de pastille est invalide.")
+                        });
+                        break;
                     case MacroActionKind.EnableMacro:
                     case MacroActionKind.DisableMacro:
                     case MacroActionKind.EnableAction:

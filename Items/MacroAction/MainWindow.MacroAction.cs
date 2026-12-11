@@ -133,6 +133,8 @@ public partial class MainWindow
             return PromptForFlowAction(kind, existing, sourceMacro);
         if (kind is MacroActionKind.Delay or MacroActionKind.OpenUrl or MacroActionKind.Beep or MacroActionKind.Stop)
             return PromptForBasicAction(kind, existing);
+        if (kind == MacroActionKind.SetApplicationBadge)
+            return PromptForApplicationBadgeAction(existing);
         if (SystemActionExecutor.IsTargetedSystemAction(kind))
             return PromptForSystemAction(kind, existing);
         if (kind == MacroActionKind.AskYesNo)
@@ -217,6 +219,140 @@ public partial class MainWindow
                 Target = existing?.Target ?? string.Empty
             }
             : null;
+    }
+
+    private sealed record ApplicationBadgeModeChoice(ApplicationBadgeMode Mode, string Label);
+    private sealed record ApplicationBadgeColorChoice(ApplicationBadgeColor Color, string Label);
+
+    private MacroAction? PromptForApplicationBadgeAction(MacroAction? existing)
+    {
+        var dialog = CreateApplicationBadgeActionDialog(
+            this, existing, out var mode, out var count, out var color, out var name);
+        if (dialog.ShowDialog() != true ||
+            mode.SelectedItem is not ApplicationBadgeModeChoice selectedMode ||
+            color.SelectedItem is not ApplicationBadgeColorChoice selectedColor)
+            return null;
+
+        return new MacroAction
+        {
+            Kind = MacroActionKind.SetApplicationBadge,
+            ApplicationBadgeMode = selectedMode.Mode,
+            ApplicationBadgeColor = selectedColor.Color,
+            Name = ReadActionName(name.Text),
+            Value = selectedMode.Mode == ApplicationBadgeMode.Count ? count.Text.Trim() : string.Empty
+        };
+    }
+
+    internal static Window CreateApplicationBadgeActionDialog(
+        Window? owner, MacroAction? existing,
+        out ComboBox mode, out TextBox count, out ComboBox color, out TextBox name)
+    {
+        var choices = new[]
+        {
+            new ApplicationBadgeModeChoice(ApplicationBadgeMode.Dot, "Pastille simple"),
+            new ApplicationBadgeModeChoice(ApplicationBadgeMode.Count, "Compteur"),
+            new ApplicationBadgeModeChoice(ApplicationBadgeMode.Clear, "Masquer la pastille")
+        };
+        var dialog = new Window
+        {
+            Title = existing is null ? "Pastille de l'application" : "Modifier la pastille de l'application",
+            Owner = owner,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize
+        };
+        var panel = new StackPanel { Width = 440 };
+        var nameField = AddActionNameField(panel, existing);
+        panel.Children.Add(new TextBlock { Text = "Affichage sur les icônes :", Margin = new Thickness(0, 0, 0, 5) });
+        var modeSelector = new ComboBox
+        {
+            ItemsSource = choices,
+            DisplayMemberPath = nameof(ApplicationBadgeModeChoice.Label),
+            SelectedItem = choices.First(choice =>
+                choice.Mode == (existing?.ApplicationBadgeMode ?? ApplicationBadgeMode.Dot)),
+            Padding = new Thickness(6)
+        };
+        panel.Children.Add(modeSelector);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Couleur :",
+            Margin = new Thickness(0, 12, 0, 5)
+        });
+        var colorChoices = new[]
+        {
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Red, "Rouge"),
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Orange, "Orange"),
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Yellow, "Jaune"),
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Green, "Vert"),
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Blue, "Bleu"),
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Purple, "Violet"),
+            new ApplicationBadgeColorChoice(ApplicationBadgeColor.Gray, "Gris")
+        };
+        var colorSelector = new ComboBox
+        {
+            ItemsSource = colorChoices,
+            DisplayMemberPath = nameof(ApplicationBadgeColorChoice.Label),
+            SelectedItem = colorChoices.First(choice =>
+                choice.Color == (existing?.ApplicationBadgeColor ?? ApplicationBadgeColor.Red)),
+            Padding = new Thickness(6)
+        };
+        panel.Children.Add(colorSelector);
+        var countLabel = new TextBlock
+        {
+            Text = "Compteur (0 masque la pastille) :",
+            Margin = new Thickness(0, 12, 0, 5)
+        };
+        var countField = new TextBox
+        {
+            Text = existing?.Value ?? "1",
+            Padding = new Thickness(6),
+            MinWidth = 200
+        };
+        var countHint = new TextBlock
+        {
+            Text = TemplateVariableHint,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 5, 0, 0)
+        };
+        var countPanel = new StackPanel { Children = { countLabel, countField, countHint } };
+        panel.Children.Add(countPanel);
+        void UpdateCountVisibility()
+        {
+            countPanel.Visibility = modeSelector.SelectedItem is ApplicationBadgeModeChoice
+                { Mode: ApplicationBadgeMode.Count }
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        modeSelector.SelectionChanged += (_, _) => UpdateCountVisibility();
+        UpdateCountVisibility();
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        buttons.Children.Add(new Button { Content = "Annuler", IsCancel = true });
+        var save = new Button { Content = "Enregistrer", IsDefault = true };
+        save.Click += (_, _) =>
+        {
+            if (modeSelector.SelectedItem is ApplicationBadgeModeChoice { Mode: ApplicationBadgeMode.Count } &&
+                (string.IsNullOrWhiteSpace(countField.Text) ||
+                 (!countField.Text.Contains("{{", StringComparison.Ordinal) &&
+                  (!int.TryParse(countField.Text, out var value) || value < 0))))
+            {
+                MessageBox.Show(dialog, "Le compteur doit être un nombre entier positif ou nul.",
+                    "Compteur invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            dialog.DialogResult = true;
+        };
+        buttons.Children.Add(save);
+        SetActionDialogContent(dialog, panel, buttons);
+        mode = modeSelector;
+        count = countField;
+        color = colorSelector;
+        name = nameField;
+        return dialog;
     }
 
     private static TextBox AddActionNameField(System.Windows.Controls.Panel panel, MacroAction? existing)
@@ -1246,6 +1382,28 @@ public partial class MainWindow
                     continue;
                 }
 
+                if (action.Kind == MacroActionKind.SetApplicationBadge)
+                {
+                    var colorDescription = action.ApplicationBadgeColor switch
+                    {
+                        ApplicationBadgeColor.Orange => "orange",
+                        ApplicationBadgeColor.Yellow => "jaune",
+                        ApplicationBadgeColor.Green => "verte",
+                        ApplicationBadgeColor.Blue => "bleue",
+                        ApplicationBadgeColor.Purple => "violette",
+                        ApplicationBadgeColor.Gray => "grise",
+                        _ => "rouge"
+                    };
+                    action.SystemDisplayName = action.ApplicationBadgeMode switch
+                    {
+                        ApplicationBadgeMode.Dot => $"{SystemActionExecutor.SystemActionName(action.Kind)} — pastille {colorDescription}",
+                        ApplicationBadgeMode.Count => $"{SystemActionExecutor.SystemActionName(action.Kind)} — compteur {colorDescription} « {action.Value} »",
+                        ApplicationBadgeMode.Clear => $"{SystemActionExecutor.SystemActionName(action.Kind)} — masquer",
+                        _ => $"{SystemActionExecutor.SystemActionName(action.Kind)} — mode absent"
+                    };
+                    continue;
+                }
+
                 if (action.Kind == MacroActionKind.If)
                 {
                     var comparison = action.IfComparison switch
@@ -2152,7 +2310,8 @@ public partial class MainWindow
             new(MacroActionKind.Jump, "Jump"),
             new(MacroActionKind.If, "If"),
             new(MacroActionKind.IfJump, "If / Jump / Else Jump"),
-            new(MacroActionKind.RaiseEvent, "Déclencher un événement")
+            new(MacroActionKind.RaiseEvent, "Déclencher un événement"),
+            new(MacroActionKind.SetApplicationBadge, "Définir la pastille de l'application")
         };
         choices.AddRange(CreatePluginActionChoices(_pluginRuntime.Plugins, PluginStartups));
         choices = choices
