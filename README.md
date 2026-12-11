@@ -95,11 +95,34 @@ Les actions système « Activer un élément » et « Désactiver un élément �
 
 Les comparaisons de `If` et de `If / Jump / Else Jump` ne tiennent pas compte de la casse et utilisent le résultat de l'action précédente ; une action désactivée, absente ou en erreur n'a pas de résultat. La réponse à « Question Oui/Non » est `Oui` ou `Non` et peut donc être testée par `If`. « Arrêter la macro » termine uniquement la séquence de la macro courante. Dans `If / Jump / Else Jump`, chaque branche choisit indépendamment : sauter à une action de la macro courante, sauter à une macro (la macro cible est exécutée au niveau d'appel suivant, puis la macro courante s'arrête), continuer à l'action suivante ou arrêter la macro. Un saut vers une action ne peut viser qu'une action de la macro courante et est refusé quand l'action seule est exécutée ; un saut vers une macro reste valide après un copier/coller ou un déplacement de l'action, et la duplication d'une macro remappe les cibles de ses branches (action ou macro). Chaque action reçoit le résultat précédent et le conserve si elle ne le remplace pas. Un script PowerShell peut utiliser `$eg.Log("message")`, `$eg.Result = "OK"` (ou `$eg.SetResult("OK")`) et `$eg.RaiseEvent("Nom", "contenu")` ; sa sortie standard est aussi envoyée au journal. Les appels récursifs de macros et les boucles de saut sont bornés pour éviter une exécution sans fin.
 
-Les actions « Journaliser », « Afficher un message », « Afficher une notification », « Question Oui/Non », « Ouvrir une URL » et « Déclencher un événement » (payload uniquement) remplacent les jetons `{{$eg.result}}` (résultat de l'action précédente), `{{$eg.event.name}}`, `{{$eg.event.payload}}`, `{{$eg.event.sourceId}}`, `{{$eg.event}}` (JSON de l'événement) et `{{$eg.variable.Nom}}` (variable de session définie par `$eg.SetVariable`). Un résultat ou une variable JSON accepte aussi un chemin, par exemple `{{$eg.result.utilisateurs[0].nom}}` ou `{{$eg.variable.Configuration.serveur.nom}}`. Un jeton inconnu est laissé tel quel ; une valeur absente est remplacée par du texte vide. Pour « Ouvrir une URL », le texte est développé avant la validation : l'URL finale doit toujours commencer par `http://` ou `https://`. La clé de remplacement d'une notification accepte les mêmes jetons. Les actions `If` et `If / Jump / Else Jump` développent aussi ces jetons dans « Valeur à tester » (vide = résultat précédent, soit `{{$eg.result}}`) et dans « Valeur attendue » : on peut donc comparer `{{$eg.result}}` à `{{$eg.variable.Nom}}`.
+Les actions « Journaliser », « Afficher un message », « Afficher une notification », « Question Oui/Non », « Ouvrir une URL » et « Déclencher un événement » (payload uniquement) remplacent les jetons `{{$eg.result}}` (résultat de l'action précédente), `{{$eg.event.name}}`, `{{$eg.event.payload}}`, `{{$eg.event.sourceId}}`, `{{$eg.event}}` (JSON de l'événement) et `{{$eg.variable.Nom}}` (variable de session définie par `$eg.SetVariable`). La forme plurielle `{{$eg.variables.Nom}}` est acceptée avec le même comportement. Un résultat ou une variable JSON accepte aussi un chemin, par exemple `{{$eg.result.utilisateurs[0].nom}}` ou `{{$eg.variable.Configuration.serveur.nom}}`. Un jeton inconnu est laissé tel quel ; une valeur absente est remplacée par du texte vide. Pour « Ouvrir une URL », le texte est développé avant la validation : l'URL finale doit toujours commencer par `http://` ou `https://`. La clé de remplacement d'une notification accepte les mêmes jetons. Les actions `If` et `If / Jump / Else Jump` développent aussi ces jetons dans « Valeur à tester » (vide = résultat précédent, soit `{{$eg.result}}`) et dans « Valeur attendue » : on peut donc comparer `{{$eg.result}}` à `{{$eg.variable.Nom}}`. Les champs de plugins prennent en charge les jetons lorsqu'ils le précisent dans le README ou le dialogue du plugin.
 
 L'action « Afficher un message » ouvre une fenêtre non modale et redimensionnable : la fenêtre principale reste utilisable, mais la macro attend la fermeture du message avant de continuer. L'annulation de la session ferme aussi le message et arrête la macro. Un objet ou tableau JSON valide peut être parcouru dans une arborescence dont les éléments se déplient et se replient. Le bouton « Afficher le texte » permet de consulter et copier le message tel qu'il a été transmis à la fenêtre. L'option « Formater le message en JSON » indente ce texte après remplacement des jetons, par exemple `{{$eg.result}}` ou `{{$eg.result.body}}`. Si le texte n'est pas du JSON valide, il reste affiché tel quel et un avertissement est journalisé lorsque l'option est activée. Le résultat transmis à l'action suivante reste le texte d'origine.
 
 ### Variables et événement dans PowerShell
+
+#### Référence de `$eg`
+
+L'objet fourni à un script contient les propriétés et méthodes suivantes :
+
+| Membre | Utilisation |
+| --- | --- |
+| `$eg.Result` | Lit ou remplace le résultat transmis à l'action suivante. |
+| `$eg.SetResult(valeur)` | Équivalent à `$eg.Result = valeur`. |
+| `$eg.Event` | Événement déclencheur (`Name`, `Payload`, `SourceId`), ou `$null` lors d'une exécution manuelle. |
+| `$eg.Log(message, niveau)` | Journalise au niveau `Information` par défaut ; les autres niveaux sont `Debug`, `Warning` et `Error`. |
+| `$eg.RaiseEvent(nom, payload)` | Déclenche un événement ; `payload` est facultatif. |
+| `$eg.Notify(titre, message, clé)` | Affiche une notification ; la clé facultative remplace une notification identique. |
+| `$eg.GetVariable(nom)` | Lit une variable de session. |
+| `$eg.HasVariable(nom)` | Distingue une variable absente d'une variable valant `$null`. |
+| `$eg.SetVariable(nom, valeur)` | Crée ou remplace une variable de session. |
+| `$eg.ExchangeVariable(nom, valeur)` | Remplace une variable atomiquement et retourne sa valeur précédente. |
+| `$eg.RemoveVariable(nom)` | Supprime une variable et retourne si elle existait. |
+| `$eg.Variable.Nom` / `$eg.Variable["Nom"]` | Accès dynamique aux mêmes variables de session, en lecture et en écriture. |
+| `$eg.Secret.Nom` / `$eg.Secret["Nom"]` | Lit un secret chiffré ; échoue si le secret n'existe pas. |
+| `$eg.RunAction(plugin, action, valeur, cible)` | Exécute une action de plugin et retourne son résultat. |
+
+`$eg.ToString()` produit un résumé JSON du résultat, de l'événement et des variables, avec le coffre secret masqué. `InvokeHost` est un membre interne du pont PowerShell ; il ne constitue pas une API prise en charge et ne doit pas être utilisé directement dans les scripts.
 
 L'action « Journaliser » permet de choisir son niveau. `$eg.Log("message")` utilise le niveau Information. Pour préciser le niveau dans un script, utilisez `$eg.Log("message", "Debug")`, `"Information"`, `"Warning"` ou `"Error"`. La sortie standard est journalisée au niveau Information et `stderr` au niveau Warning : le contenu de `stderr` ne signifie pas nécessairement qu'une erreur s'est produite. Les erreurs d'exécution détectées par l'application sont journalisées au niveau Erreur.
 
@@ -120,6 +143,21 @@ Les variables sont partagées entre macros : une écriture réussie remplace la 
 Le résultat de WebRequest contient `code`, `header` (en-têtes et tableaux de valeurs) et `body` (JSON structuré ou texte). Par exemple, utilisez `{{$eg.result.code}}`, `{{$eg.result.body.nom}}` ou `$eg.Result.body.nom` ; après copie, utilisez `{{$eg.variable.Reponse.body.nom}}`. Les anciens chemins qui accédaient directement au corps doivent ajouter `.body`. Les en-têtes de réponse peuvent contenir des informations sensibles.
 
 `$eg.Event` contient `Name`, `Payload` et `SourceId` pour l'événement déclencheur ; il vaut `$null` lors d'une exécution manuelle. Pour un événement émis par un démarrage de plugin, `SourceId` contient le nom affiché dans la section « Démarrage ». Les autres événements peuvent avoir un `SourceId` nul. Les événements de même nom d'une même source sont traités dans leur ordre d'arrivée.
+
+#### Référence des jetons `{{$eg.…}}`
+
+| Jeton | Valeur |
+| --- | --- |
+| `{{$eg.result}}` | Résultat précédent, sérialisé dans le format adapté au champ. |
+| `{{$eg.result.chemin}}` | Propriété, élément de tableau ou chemin imbriqué du résultat JSON. |
+| `{{$eg.event}}` | Objet événement complet en JSON. |
+| `{{$eg.event.name}}` | Nom de l'événement. |
+| `{{$eg.event.payload}}` | Payload de l'événement. |
+| `{{$eg.event.sourceId}}` | Identifiant ou nom de la source de l'événement. |
+| `{{$eg.variable.Nom}}` / `{{$eg.variables.Nom}}` | Valeur ou chemin imbriqué d'une variable de session. |
+| `{{$eg.secret.Nom}}` | Secret autorisé uniquement dans une valeur d'en-tête WebRequest. |
+
+Les racines et propriétés reconnues ne distinguent pas les majuscules. Le nom d'une variable et celui d'un secret restent sensibles à la casse. Pour un chemin inconnu, le jeton est conservé ; pour une valeur connue mais absente, le remplacement produit une chaîne vide.
 
 `$eg.Notify(titre, message)` affiche une notification dans le coin inférieur droit de l'écran principal, au-dessus de la zone de notification. La position tient compte du facteur de mise à l'échelle (DPI) de Windows et est recalculée si la résolution, la barre des tâches ou la mise à l'échelle change. Avec une clé non vide en troisième argument, `$eg.Notify(titre, message, clé)`, une nouvelle notification remplace celle de même clé. Les clés distinguent les majuscules et restent identiques après un redémarrage ; utilisez des clés distinctes pour des notifications indépendantes. Sans clé, les notifications s'empilent (trois au maximum). Une notification disparaît après quelques secondes, ou dès qu'on clique dessus : un clic affiche EventGhost. Le survol de la souris suspend la disparition. Les notifications sont affichées par l'application elle-même et ne dépendent pas des paramètres de notification de Windows. Les 50 dernières notifications de la session restent consultables avec « Historique des notifications » dans le menu de l'icône ; un clic sur une entrée de l'historique affiche EventGhost. Cet historique n'est pas conservé après la fermeture de l'application.
 

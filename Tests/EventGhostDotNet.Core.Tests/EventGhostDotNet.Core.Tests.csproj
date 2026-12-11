@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\Plugins\PostgreSQL\PostgreSQL.csproj" />
     <ProjectReference Include="..\..\Plugins\OAuth2\OAuth2.csproj" />
     <ProjectReference Include="..\..\Plugins\Bluelink\Bluelink.csproj" />
+    <ProjectReference Include="..\..\Plugins\Teams\Teams.csproj" />
   </ItemGroup>
 
 </Project>
